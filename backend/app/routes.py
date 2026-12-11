@@ -1,10 +1,11 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from .main import settings
 from .schemas import FacultyCreate, StudentCreate, ExamCreate
+from .auth import get_current_user, require_roles, enforce_faculty_scope
 
-router = APIRouter(prefix="/api/v1", tags=["Academic operations"])
+router = APIRouter(prefix="/api/v1", tags=["Academic operations"], dependencies=[Depends(get_current_user)])
 
 
 def connect():
@@ -13,7 +14,7 @@ def connect():
 
 
 @router.post("/faculties", status_code=201)
-def create_faculty(payload: FacultyCreate):
+def create_faculty(payload: FacultyCreate, user=Depends(require_roles("super_admin", "university_admin"))):
     try:
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
@@ -30,17 +31,21 @@ def create_faculty(payload: FacultyCreate):
 
 
 @router.get("/faculties")
-def list_faculties():
+def list_faculties(user=Depends(get_current_user)):
     try:
         with connect() as conn, conn.cursor() as cur:
-            cur.execute("SELECT id, code, name_ar, name_en, is_active FROM faculties ORDER BY name_ar")
+            if user["role"] in ("super_admin", "university_admin"):
+                cur.execute("SELECT id, code, name_ar, name_en, is_active FROM faculties ORDER BY name_ar")
+            else:
+                cur.execute("SELECT id, code, name_ar, name_en, is_active FROM faculties WHERE id = %s", (user["faculty_id"],))
             return cur.fetchall()
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
 @router.post("/students", status_code=201)
-def create_student(payload: StudentCreate):
+def create_student(payload: StudentCreate, user=Depends(require_roles("super_admin", "university_admin", "faculty_admin"))):
+    enforce_faculty_scope(user, payload.faculty_id)
     try:
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
@@ -59,14 +64,24 @@ def create_student(payload: StudentCreate):
 
 
 @router.get("/students")
-def list_students(faculty_id: str | None = None, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0)):
+def list_students(
+    faculty_id: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user=Depends(get_current_user),
+):
+    scoped_faculty = faculty_id
+    if user["role"] not in ("super_admin", "university_admin"):
+        if scoped_faculty and str(scoped_faculty) != str(user["faculty_id"]):
+            raise HTTPException(status_code=403, detail="Access to this faculty is not permitted")
+        scoped_faculty = str(user["faculty_id"])
     try:
         with connect() as conn, conn.cursor() as cur:
-            if faculty_id:
+            if scoped_faculty:
                 cur.execute(
                     """SELECT id, student_code, full_name, faculty_id, academic_year, is_active
                        FROM students WHERE faculty_id = %s ORDER BY student_code LIMIT %s OFFSET %s""",
-                    (faculty_id, limit, offset),
+                    (scoped_faculty, limit, offset),
                 )
             else:
                 cur.execute(
@@ -80,9 +95,10 @@ def list_students(faculty_id: str | None = None, limit: int = Query(default=50, 
 
 
 @router.post("/exams", status_code=201)
-def create_exam(payload: ExamCreate):
+def create_exam(payload: ExamCreate, user=Depends(require_roles("super_admin", "university_admin", "faculty_admin"))):
+    enforce_faculty_scope(user, payload.faculty_id)
     if payload.answer_key and any(
-        str(k).isdigit() is False or int(k) < 1 or int(k) > payload.question_count
+        not str(k).isdigit() or int(k) < 1 or int(k) > payload.question_count
         for k in payload.answer_key
     ):
         raise HTTPException(status_code=422, detail="Answer key question numbers must be within question_count")
@@ -107,15 +123,25 @@ def create_exam(payload: ExamCreate):
 
 
 @router.get("/exams")
-def list_exams(faculty_id: str | None = None, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0)):
+def list_exams(
+    faculty_id: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user=Depends(get_current_user),
+):
+    scoped_faculty = faculty_id
+    if user["role"] not in ("super_admin", "university_admin"):
+        if scoped_faculty and str(scoped_faculty) != str(user["faculty_id"]):
+            raise HTTPException(status_code=403, detail="Access to this faculty is not permitted")
+        scoped_faculty = str(user["faculty_id"])
     try:
         with connect() as conn, conn.cursor() as cur:
-            if faculty_id:
+            if scoped_faculty:
                 cur.execute(
                     """SELECT id, faculty_id, course_code, course_name, exam_title, exam_date,
                               duration_minutes, total_marks, question_count, status, created_at
                        FROM exams WHERE faculty_id = %s ORDER BY exam_date DESC LIMIT %s OFFSET %s""",
-                    (faculty_id, limit, offset),
+                    (scoped_faculty, limit, offset),
                 )
             else:
                 cur.execute(
