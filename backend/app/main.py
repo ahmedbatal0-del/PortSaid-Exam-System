@@ -1,22 +1,9 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic_settings import BaseSettings, SettingsConfigDict
 import psycopg
 
-
-class Settings(BaseSettings):
-    app_name: str = "Port Said University Exam System API"
-    app_version: str = "0.3.0"
-    database_url: str = "postgresql://exam_user:change_me@db:5432/exam_system"
-    cors_origins: str = "http://localhost:5173"
-    jwt_secret_key: str = "development-only-change-this-secret-before-any-deployment"
-    jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 30
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-
-
-settings = Settings()
+from .config import settings
 
 
 @asynccontextmanager
