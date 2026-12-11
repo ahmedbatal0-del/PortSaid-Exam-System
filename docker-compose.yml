@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: exam_system
       POSTGRES_USER: exam_user
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_only_change_me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
@@ -18,10 +18,10 @@ services:
   api:
     build: ./backend
     environment:
-      DATABASE_URL: postgresql://exam_user:${POSTGRES_PASSWORD:-local_dev_only_change_me}@db:5432/exam_system
-      CORS_ORIGINS: http://localhost:5173
-      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-development-only-change-this-secret-before-any-deployment}
-      ACCESS_TOKEN_EXPIRE_MINUTES: 30
+      DATABASE_URL: postgresql://exam_user:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/exam_system
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
     ports:
       - "8000:8000"
     depends_on:
