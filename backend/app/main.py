@@ -7,9 +7,12 @@ import psycopg
 
 class Settings(BaseSettings):
     app_name: str = "Port Said University Exam System API"
-    app_version: str = "0.2.0"
+    app_version: str = "0.3.0"
     database_url: str = "postgresql://exam_user:change_me@db:5432/exam_system"
     cors_origins: str = "http://localhost:5173"
+    jwt_secret_key: str = "development-only-change-this-secret-before-any-deployment"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 30
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
@@ -25,7 +28,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
-    description="Development API foundation. Not approved for production use.",
+    description="Development API. Security controls are in progress; not approved for production.",
     lifespan=lifespan,
 )
 
@@ -67,9 +70,12 @@ def system_info():
         "version": settings.app_version,
         "environment": "development",
         "production_ready": False,
-        "notice": "Authentication, role authorization, audit controls, data protection and validated OMR workflow are still required.",
+        "notice": "Do not use real student records until independent security review and production hardening are complete.",
     }
 
 
+from .auth_routes import router as auth_router
 from .routes import router as academic_router
+
+app.include_router(auth_router)
 app.include_router(academic_router)
