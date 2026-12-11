@@ -20,6 +20,8 @@ services:
     environment:
       DATABASE_URL: postgresql://exam_user:${POSTGRES_PASSWORD:-local_dev_only_change_me}@db:5432/exam_system
       CORS_ORIGINS: http://localhost:5173
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-development-only-change-this-secret-before-any-deployment}
+      ACCESS_TOKEN_EXPIRE_MINUTES: 30
     ports:
       - "8000:8000"
     depends_on:
