@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from .main import settings
+from .config import settings
 from .schemas import FacultyCreate, StudentCreate, ExamCreate
 from .auth import get_current_user, require_roles, enforce_faculty_scope
 
