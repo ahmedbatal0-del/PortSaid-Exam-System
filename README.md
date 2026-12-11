@@ -1,2 +1,31 @@
-# PortSaid-Exam-System
-Electronic Examination and Intelligent OMR System - Port Said University 
+# نظام التصحيح الإلكتروني الذكي – جامعة بورسعيد
+
+منصة تطوير لإدارة الامتحانات وأوراق الإجابة والتصحيح الإلكتروني. المستودع خاص ويُستخدم حاليًا للتطوير المرحلي.
+
+## الوحدات الحالية
+- Backend API: FastAPI + PostgreSQL.
+- Web Admin: React + Vite، بواجهة عربية RTL.
+- Authentication: JWT access token، وتجزئة كلمات المرور باستخدام Argon2.
+- Authorization: أدوار وصلاحيات أولية مع نطاق وصول مرتبط بالكلية.
+- Docker Compose لتشغيل بيئة التطوير.
+
+## تشغيل بيئة التطوير
+1. انسخ `.env.example` إلى `.env` على بيئة Codespaces/التطوير.
+2. عيّن قيمة عشوائية قوية وفريدة لـ `JWT_SECRET_KEY`، وغيّر كلمة مرور PostgreSQL.
+3. شغّل: `docker compose up --build -d`
+4. أنشئ أول مسؤول نظام من داخل مجلد المشروع:
+   `docker compose exec -e BOOTSTRAP_ADMIN_USERNAME=systemadmin -e BOOTSTRAP_ADMIN_NAME="System Administrator" -e BOOTSTRAP_ADMIN_PASSWORD="YOUR_UNIQUE_LONG_PASSWORD" api python scripts/create_admin.py`
+5. افتح منفذ 5173 للواجهة، ومنفذ 8000 لوثائق API على `/docs`.
+
+لا تضع كلمة المرور الحقيقية في Git أو في ملفات المشروع. استخدم كلمة مرور قوية لا تقل عن 14 حرفًا، ولا ترسلها في المحادثة.
+
+## الأدوار الأولية
+- `super_admin`: إدارة النظام بالكامل.
+- `university_admin`: إدارة الجامعة والكليات.
+- `faculty_admin`: إدارة بيانات الكلية المصرح بها.
+
+## تنبيه أمني
+هذه نسخة تطوير وليست معتمدة للإنتاج. يلزم قبل الاستخدام الفعلي: إدارة أسرار خارج ملفات المستودع، HTTPS، تدوير وإبطال الرموز، حماية من محاولات الدخول المتكررة، مراجعة صلاحيات مستقلة، سجلات تدقيق غير قابلة للعبث، اختبارات اختراق، نسخ احتياطي واستعادة، ومراجعة أمن المعلومات بالجامعة. لا تستخدم بيانات طلاب حقيقية أو تصدر درجات فعلية في هذه المرحلة.
+
+## الحالة التفصيلية
+راجع `docs/DEVELOPMENT_STATUS_AR.md`.
