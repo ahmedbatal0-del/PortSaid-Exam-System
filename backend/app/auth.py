@@ -1,12 +1,14 @@
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
+
 import jwt
+import psycopg
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from pwdlib import PasswordHash
 from psycopg.rows import dict_row
-from .main import settings
-import psycopg
+from pwdlib import PasswordHash
+
+from .config import settings
 
 password_hash = PasswordHash.recommended()
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token")
@@ -28,8 +30,15 @@ def hash_password(plain_password: str) -> str:
 
 
 def create_access_token(subject: str, role: str, faculty_id: str | None) -> str:
-    expires = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes)
-    payload = {"sub": subject, "role": role, "faculty_id": faculty_id, "exp": expires, "iat": datetime.now(timezone.utc)}
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(minutes=settings.access_token_expire_minutes)
+    payload = {
+        "sub": subject,
+        "role": role,
+        "faculty_id": faculty_id,
+        "exp": expires,
+        "iat": now,
+    }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
