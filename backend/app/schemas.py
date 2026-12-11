@@ -1,0 +1,50 @@
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class FacultyCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=30)
+    name_ar: str = Field(min_length=2, max_length=200)
+    name_en: str | None = Field(default=None, max_length=200)
+
+
+class StudentCreate(BaseModel):
+    student_code: str = Field(min_length=1, max_length=50)
+    full_name: str = Field(min_length=2, max_length=250)
+    faculty_id: UUID
+    academic_year: str | None = Field(default=None, max_length=30)
+
+
+class ExamCreate(BaseModel):
+    faculty_id: UUID
+    course_code: str | None = Field(default=None, max_length=50)
+    course_name: str = Field(min_length=2, max_length=200)
+    exam_title: str = Field(min_length=2, max_length=200)
+    exam_date: date
+    duration_minutes: int = Field(gt=0, le=600)
+    total_marks: Decimal = Field(gt=0, le=10000)
+    question_count: int = Field(gt=0, le=500)
+    answer_key: dict[str, str] = Field(default_factory=dict)
+
+
+class ExamOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    faculty_id: UUID
+    course_code: str | None
+    course_name: str
+    exam_title: str
+    exam_date: date
+    duration_minutes: int
+    total_marks: Decimal
+    question_count: int
+    status: str
+    created_at: datetime
+
+
+class Message(BaseModel):
+    message: str
+    data: dict[str, Any] | None = None
