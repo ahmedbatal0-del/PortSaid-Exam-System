@@ -7,6 +7,10 @@ const API = import.meta.env.VITE_API_URL || '';
 
 function App() {
   const [active, setActive] = useState('overview');
+  const [token, setToken] = useState(sessionStorage.getItem('exam_access_token') || '');
+  const [loginUser, setLoginUser] = useState('');
+  const [loginPass, setLoginPass] = useState('');
+  const [loginError, setLoginError] = useState('');
   const [health, setHealth] = useState('checking');
   const [faculties, setFaculties] = useState([]);
   const [students, setStudents] = useState([]);
@@ -28,12 +32,22 @@ function App() {
   async function request(path, options = {}) {
     const response = await fetch(`${API}${path}`, {
       ...options,
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(options.headers || {}) }
     });
     const body = await response.json().catch(() => ({}));
+    if (response.status === 401 && path !== '/api/v1/auth/token') { sessionStorage.removeItem('exam_access_token'); setToken(''); }
     if (!response.ok) throw new Error(body.detail || 'تعذر تنفيذ الطلب');
     return body;
   }
+
+  async function login(event) {
+    event.preventDefault(); setLoginError('');
+    try {
+      const data = await request('/api/v1/auth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ username: loginUser, password: loginPass }) });
+      sessionStorage.setItem('exam_access_token', data.access_token); setToken(data.access_token); setLoginPass('');
+    } catch (e) { setLoginError(e.message); }
+  }
+  function logout() { sessionStorage.removeItem('exam_access_token'); setToken(''); setFaculties([]); setStudents([]); setExams([]); }
 
   async function refresh() {
     setLoading(true);
@@ -53,7 +67,7 @@ function App() {
     } finally { setLoading(false); }
   }
 
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => { if (token) refresh(); }, [token]);
 
   async function addFaculty(event) {
     event.preventDefault();
@@ -94,6 +108,8 @@ function App() {
   ];
   const title = menu.find(x => x[0] === active)?.[1] || 'لوحة المعلومات';
 
+  if (!token) return <div className="login-screen"><form className="login-card" onSubmit={login}><div className="login-logo"><BookOpenCheck size={30}/></div><h1>نظام التصحيح الإلكتروني</h1><p>جامعة بورسعيد</p>{loginError && <div className="notice">{loginError}</div>}<label className="field">اسم المستخدم<input required value={loginUser} onChange={e=>setLoginUser(e.target.value)}/></label><label className="field">كلمة المرور<input required type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)}/></label><button className="primary">تسجيل الدخول</button></form></div>;
+
   return <div className="app-shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark"><BookOpenCheck size={25}/></div><div><b>نظام التصحيح الذكي</b><small>جامعة بورسعيد</small></div></div>
@@ -102,7 +118,7 @@ function App() {
       <div className="sidebar-foot"><ShieldCheck size={17}/><span>بيئة تطوير أولية</span></div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><div><span className="eyebrow">بوابة الإدارة المركزية</span><h1>{title}</h1></div><div className="top-actions"><span className={health === 'online' ? 'connection online' : 'connection'}>{health === 'online' ? <Wifi size={15}/> : <WifiOff size={15}/>} {health === 'online' ? 'الخادم متصل' : health === 'checking' ? 'جارٍ الفحص' : 'الخادم غير متصل'}</span><button className="icon-button" onClick={refresh} title="تحديث"><RefreshCw size={18} className={loading ? 'spin' : ''}/></button><div className="avatar">م</div></div></header>
+      <header className="topbar"><div><span className="eyebrow">بوابة الإدارة المركزية</span><h1>{title}</h1></div><div className="top-actions"><span className={health === 'online' ? 'connection online' : 'connection'}>{health === 'online' ? <Wifi size={15}/> : <WifiOff size={15}/>} {health === 'online' ? 'الخادم متصل' : health === 'checking' ? 'جارٍ الفحص' : 'الخادم غير متصل'}</span><button className="icon-button" onClick={refresh} title="تحديث"><RefreshCw size={18} className={loading ? 'spin' : ''}/></button><button className="logout-button" onClick={logout}>تسجيل الخروج</button></div></header>
       <div className="content">
         {notice && <div className="notice">{notice}</div>}
         {active === 'overview' && <><section className="welcome"><div><span>نظام إدارة الامتحانات والتصحيح الإلكتروني</span><h2>مرحبًا بك في منصة جامعة بورسعيد</h2><p>إدارة بيانات الكليات والطلاب والامتحانات من واجهة موحدة.</p></div><div className="welcome-icon"><GraduationCap size={54}/></div></section>
