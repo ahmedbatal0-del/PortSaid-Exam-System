@@ -1,0 +1,128 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Activity, BookOpenCheck, Building2, ClipboardList, FileSpreadsheet, GraduationCap, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck, Users, Wifi, WifiOff } from 'lucide-react';
+import './style.css';
+
+const API = import.meta.env.VITE_API_URL || '';
+
+function App() {
+  const [active, setActive] = useState('overview');
+  const [health, setHealth] = useState('checking');
+  const [faculties, setFaculties] = useState([]);
+  const [students, setStudents] = useState([]);
+  const [exams, setExams] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [facultyName, setFacultyName] = useState('');
+  const [facultyCode, setFacultyCode] = useState('');
+  const [studentCode, setStudentCode] = useState('');
+  const [studentName, setStudentName] = useState('');
+  const [studentFaculty, setStudentFaculty] = useState('');
+  const [examTitle, setExamTitle] = useState('');
+  const [examCourse, setExamCourse] = useState('');
+  const [examFaculty, setExamFaculty] = useState('');
+  const [examDate, setExamDate] = useState('');
+  const [examQuestions, setExamQuestions] = useState(20);
+  const [examMarks, setExamMarks] = useState(20);
+
+  async function request(path, options = {}) {
+    const response = await fetch(`${API}${path}`, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.detail || 'تعذر تنفيذ الطلب');
+    return body;
+  }
+
+  async function refresh() {
+    setLoading(true);
+    try {
+      await request('/api/v1/health');
+      setHealth('online');
+      const [f, s, e] = await Promise.all([
+        request('/api/v1/faculties'),
+        request('/api/v1/students?limit=100'),
+        request('/api/v1/exams?limit=100')
+      ]);
+      setFaculties(f); setStudents(s); setExams(e);
+      setNotice('');
+    } catch (error) {
+      setHealth('offline');
+      setNotice('واجهة الإدارة تعمل، لكن تعذر الاتصال بالخادم. شغّل API وتأكد من عنوان الاتصال.');
+    } finally { setLoading(false); }
+  }
+
+  useEffect(() => { refresh(); }, []);
+
+  async function addFaculty(event) {
+    event.preventDefault();
+    try {
+      await request('/api/v1/faculties', { method: 'POST', body: JSON.stringify({ code: facultyCode, name_ar: facultyName }) });
+      setFacultyCode(''); setFacultyName(''); setNotice('تم تسجيل الكلية.'); refresh();
+    } catch (e) { setNotice(e.message); }
+  }
+
+  async function addStudent(event) {
+    event.preventDefault();
+    try {
+      await request('/api/v1/students', { method: 'POST', body: JSON.stringify({ student_code: studentCode, full_name: studentName, faculty_id: studentFaculty }) });
+      setStudentCode(''); setStudentName(''); setNotice('تم تسجيل الطالب.'); refresh();
+    } catch (e) { setNotice(e.message); }
+  }
+
+  async function addExam(event) {
+    event.preventDefault();
+    try {
+      await request('/api/v1/exams', { method: 'POST', body: JSON.stringify({
+        faculty_id: examFaculty, course_name: examCourse, exam_title: examTitle,
+        exam_date: examDate, duration_minutes: 120, total_marks: Number(examMarks),
+        question_count: Number(examQuestions), answer_key: {}
+      }) });
+      setExamTitle(''); setExamCourse(''); setNotice('تم إنشاء الامتحان كمسودة دون مفتاح إجابة.'); refresh();
+    } catch (e) { setNotice(e.message); }
+  }
+
+  const menu = [
+    ['overview', 'لوحة المعلومات', LayoutDashboard],
+    ['faculties', 'إدارة الكليات', Building2],
+    ['students', 'إدارة الطلاب', Users],
+    ['exams', 'إدارة الامتحانات', ClipboardList],
+    ['scanning', 'المسح والتصحيح', FileSpreadsheet],
+    ['reports', 'التقارير والنتائج', Activity],
+    ['settings', 'الإعدادات', Settings]
+  ];
+  const title = menu.find(x => x[0] === active)?.[1] || 'لوحة المعلومات';
+
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <div className="brand"><div className="brand-mark"><BookOpenCheck size={25}/></div><div><b>نظام التصحيح الذكي</b><small>جامعة بورسعيد</small></div></div>
+      <div className="nav-label">القائمة الرئيسية</div>
+      <nav>{menu.map(([id, label, Icon]) => <button key={id} className={active === id ? 'nav-item selected' : 'nav-item'} onClick={() => setActive(id)}><Icon size={18}/><span>{label}</span></button>)}</nav>
+      <div className="sidebar-foot"><ShieldCheck size={17}/><span>بيئة تطوير أولية</span></div>
+    </aside>
+    <main className="main-area">
+      <header className="topbar"><div><span className="eyebrow">بوابة الإدارة المركزية</span><h1>{title}</h1></div><div className="top-actions"><span className={health === 'online' ? 'connection online' : 'connection'}>{health === 'online' ? <Wifi size={15}/> : <WifiOff size={15}/>} {health === 'online' ? 'الخادم متصل' : health === 'checking' ? 'جارٍ الفحص' : 'الخادم غير متصل'}</span><button className="icon-button" onClick={refresh} title="تحديث"><RefreshCw size={18} className={loading ? 'spin' : ''}/></button><div className="avatar">م</div></div></header>
+      <div className="content">
+        {notice && <div className="notice">{notice}</div>}
+        {active === 'overview' && <><section className="welcome"><div><span>نظام إدارة الامتحانات والتصحيح الإلكتروني</span><h2>مرحبًا بك في منصة جامعة بورسعيد</h2><p>إدارة بيانات الكليات والطلاب والامتحانات من واجهة موحدة.</p></div><div className="welcome-icon"><GraduationCap size={54}/></div></section>
+          <section className="stats"><Stat icon={Building2} label="الكليات المسجلة" value={faculties.length}/><Stat icon={Users} label="الطلاب المسجلون" value={students.length}/><Stat icon={ClipboardList} label="الامتحانات" value={exams.length}/><Stat icon={FileSpreadsheet} label="دفعات المسح" value="—"/></section>
+          <section className="panel"><div className="panel-head"><div><h3>آخر الامتحانات</h3><p>الامتحانات المسجلة بالنظام</p></div><button className="text-button" onClick={() => setActive('exams')}>عرض الإدارة</button></div><ExamTable exams={exams.slice(0,5)}/></section>
+          <div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه أمني وتشغيلي</b><p>هذه نسخة تطوير. لا تستخدم بيانات طلاب حقيقية أو تعتمد درجات فعلية قبل استكمال تسجيل الدخول والصلاحيات والتدقيق الأمني والتحقق من محرك OMR.</p></div></div>
+        </>}
+        {active === 'faculties' && <section className="panel"><div className="panel-head"><div><h3>إدارة الكليات</h3><p>إضافة الكليات وعرض المسجل منها</p></div></div><form className="form-grid" onSubmit={addFaculty}><Field label="كود الكلية"><input required value={facultyCode} onChange={e=>setFacultyCode(e.target.value)} placeholder="مثال: FOS"/></Field><Field label="اسم الكلية"><input required value={facultyName} onChange={e=>setFacultyName(e.target.value)} placeholder="اسم الكلية"/></Field><button className="primary">إضافة كلية</button></form><DataTable headers={['الكود','اسم الكلية','الحالة']} rows={faculties.map(f=>[f.code,f.name_ar,f.is_active?'نشطة':'موقوفة'])}/></section>}
+        {active === 'students' && <section className="panel"><div className="panel-head"><div><h3>إدارة الطلاب</h3><p>تسجيل طالب جديد واستعراض السجلات</p></div></div><form className="form-grid" onSubmit={addStudent}><Field label="الرقم الجامعي"><input required value={studentCode} onChange={e=>setStudentCode(e.target.value)}/></Field><Field label="اسم الطالب"><input required value={studentName} onChange={e=>setStudentName(e.target.value)}/></Field><Field label="الكلية"><select required value={studentFaculty} onChange={e=>setStudentFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><button className="primary">تسجيل الطالب</button></form><DataTable headers={['الرقم الجامعي','اسم الطالب','الكلية']} rows={students.map(s=>[s.student_code,s.full_name,faculties.find(f=>f.id===s.faculty_id)?.name_ar || '—'])}/></section>}
+        {active === 'exams' && <section className="panel"><div className="panel-head"><div><h3>إدارة الامتحانات</h3><p>إنشاء امتحان جديد ومتابعة حالته</p></div></div><form className="form-grid" onSubmit={addExam}><Field label="اسم الامتحان"><input required value={examTitle} onChange={e=>setExamTitle(e.target.value)}/></Field><Field label="المقرر"><input required value={examCourse} onChange={e=>setExamCourse(e.target.value)}/></Field><Field label="الكلية"><select required value={examFaculty} onChange={e=>setExamFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><Field label="تاريخ الامتحان"><input required type="date" value={examDate} onChange={e=>setExamDate(e.target.value)}/></Field><Field label="عدد الأسئلة"><input type="number" min="1" max="500" required value={examQuestions} onChange={e=>setExamQuestions(e.target.value)}/></Field><Field label="الدرجة النهائية"><input type="number" min="1" required value={examMarks} onChange={e=>setExamMarks(e.target.value)}/></Field><button className="primary">إنشاء مسودة امتحان</button></form><ExamTable exams={exams}/></section>}
+        {['scanning','reports','settings'].includes(active) && <section className="panel empty-state"><div className="empty-icon"><Settings size={30}/></div><h3>{title}</h3><p>هذه الوحدة ضمن مراحل التطوير التالية. لن يتم تفعيل المسح أو اعتماد النتائج قبل إتمام المعايرة والاختبارات والصلاحيات.</p><span className="tag">قيد التطوير</span></section>}
+        <footer>جامعة بورسعيد · نظام التصحيح الإلكتروني الذكي <span>نسخة التطوير 0.1</span></footer>
+      </div>
+    </main>
+  </div>;
+}
+
+function Stat({icon:Icon,label,value}) { return <div className="stat-card"><div className="stat-icon"><Icon size={21}/></div><div><small>{label}</small><strong>{value}</strong></div></div>; }
+function Field({label,children}) { return <label className="field"><span>{label}</span>{children}</label>; }
+function DataTable({headers,rows}) { return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.length ? rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v}</td>)}</tr>) : <tr><td colSpan={headers.length} className="no-data">لا توجد سجلات حتى الآن</td></tr>}</tbody></table></div>; }
+function ExamTable({exams}) { return <DataTable headers={['اسم الامتحان','المقرر','التاريخ','الحالة']} rows={exams.map(e=>[e.exam_title,e.course_name,e.exam_date,e.status==='draft'?'مسودة':e.status])}/>; }
+
+createRoot(document.getElementById('root')).render(<App/>);
