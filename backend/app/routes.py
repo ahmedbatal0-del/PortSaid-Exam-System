@@ -23,7 +23,13 @@ def create_faculty(payload: FacultyCreate, user=Depends(require_roles("super_adm
                    RETURNING id, code, name_ar, name_en, is_active, created_at""",
                 (payload.code, payload.name_ar, payload.name_en),
             )
-            return cur.fetchone()
+            record = cur.fetchone()
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                (user["id"], "faculty.created", "faculty", record["id"], Jsonb({"code": record["code"]})),
+            )
+            return record
     except Exception as exc:
         if "unique" in str(exc).lower():
             raise HTTPException(status_code=409, detail="Faculty code already exists")
@@ -54,7 +60,13 @@ def create_student(payload: StudentCreate, user=Depends(require_roles("super_adm
                    RETURNING id, student_code, full_name, faculty_id, academic_year, is_active""",
                 (payload.student_code, payload.full_name, payload.faculty_id, payload.academic_year),
             )
-            return cur.fetchone()
+            record = cur.fetchone()
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                (user["id"], "student.created", "student", record["id"], Jsonb({"student_code": record["student_code"], "faculty_id": str(record["faculty_id"])})),
+            )
+            return record
     except Exception as exc:
         if "unique" in str(exc).lower():
             raise HTTPException(status_code=409, detail="Student code already exists")
@@ -115,7 +127,13 @@ def create_exam(payload: ExamCreate, user=Depends(require_roles("super_admin", "
                  payload.exam_date, payload.duration_minutes, payload.total_marks,
                  payload.question_count, Jsonb(payload.answer_key)),
             )
-            return cur.fetchone()
+            record = cur.fetchone()
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                (user["id"], "exam.created", "exam", record["id"], Jsonb({"exam_title": record["exam_title"], "faculty_id": str(record["faculty_id"])})),
+            )
+            return record
     except Exception as exc:
         if "foreign key" in str(exc).lower():
             raise HTTPException(status_code=422, detail="Unknown faculty")
