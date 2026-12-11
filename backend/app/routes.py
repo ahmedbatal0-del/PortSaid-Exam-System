@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, Query
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from .main import settings
 from .schemas import FacultyCreate, StudentCreate, ExamCreate
 
@@ -96,7 +97,7 @@ def create_exam(payload: ExamCreate):
                              exam_date, duration_minutes, total_marks, question_count, status, created_at""",
                 (payload.faculty_id, payload.course_code, payload.course_name, payload.exam_title,
                  payload.exam_date, payload.duration_minutes, payload.total_marks,
-                 payload.question_count, payload.answer_key),
+                 payload.question_count, Jsonb(payload.answer_key)),
             )
             return cur.fetchone()
     except Exception as exc:
