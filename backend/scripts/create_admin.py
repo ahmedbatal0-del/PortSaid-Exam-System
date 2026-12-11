@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import app.main  # Load settings and API modules before importing auth to avoid circular initialization.
 from app.auth import get_db, hash_password
 
 username = os.environ.get("BOOTSTRAP_ADMIN_USERNAME", "").strip()
