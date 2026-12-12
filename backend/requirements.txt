@@ -5,3 +5,5 @@ pydantic-settings==2.7.1
 python-multipart==0.0.20
 PyJWT==2.10.1
 pwdlib[argon2]==0.2.1
+numpy==2.2.1
+opencv-python-headless==4.10.0.84
