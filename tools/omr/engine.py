@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Geometry-driven OMR prototype.
+
+This module deliberately does not guess bubble coordinates. Supply a reviewed
+layout JSON whose ROIs cover the INNER fill area of each bubble, after the page
+has been aligned to the exact template. Confidence is a heuristic margin, not
+a calibrated probability.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+
+def classify_scores(scores: dict[str, float], mark_ratio_min: float = 0.18,
+                    min_margin: float = 0.06) -> tuple[str, str, float]:
+    """Return status, selected answer, and heuristic confidence."""
+    if not scores:
+        raise ValueError("A question must contain at least one option score")
+    if not 0 <= mark_ratio_min <= 1 or not 0 <= min_margin <= 1:
+        raise ValueError("Thresholds must be between 0 and 1")
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    marked = [name for name, score in ranked if score >= mark_ratio_min]
+    if len(marked) > 1:
+        return "MULTIPLE", "", 0.0
+    if len(marked) == 0:
+        return "BLANK", "", 0.0
+    top_name, top_score = ranked[0]
+    second_score = ranked[1][1] if len(ranked) > 1 else 0.0
+    margin = top_score - second_score
+    if margin < min_margin:
+        return "REVIEW", "", round(max(0.0, margin), 4)
+    return "ANSWER", top_name, round(min(1.0, margin), 4)
+
+
+def load_layout(path: Path) -> dict[str, Any]:
+    layout = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(layout.get("questions"), list) or not layout["questions"]:
+        raise ValueError("Layout must contain a non-empty 'questions' array")
+    for q in layout["questions"]:
+        if "question_no" not in q or not isinstance(q.get("options"), dict) or not q["options"]:
+            raise ValueError("Each question needs question_no and an options mapping")
+        for option, roi in q["options"].items():
+            if not isinstance(roi, list) or len(roi) != 4:
+                raise ValueError(f"ROI for question {q['question_no']} option {option} must be [x,y,w,h]")
+            x, y, w, h = roi
+            if not all(isinstance(v, (int, float)) for v in roi) or x < 0 or y < 0 or w <= 0 or h <= 0 or x+w > 1 or y+h > 1:
+                raise ValueError(f"ROI out of normalized image bounds for question {q['question_no']} option {option}")
+    return layout
+
+
+def roi_ink_ratio(gray: np.ndarray, roi: list[float], dark_pixel_threshold: int) -> float:
+    height, width = gray.shape[:2]
+    x, y, w, h = roi
+    x0, y0 = int(round(x * width)), int(round(y * height))
+    x1, y1 = int(round((x + w) * width)), int(round((y + h) * height))
+    crop = gray[y0:y1, x0:x1]
+    if crop.size == 0 or crop.shape[0] < 3 or crop.shape[1] < 3:
+        raise ValueError("ROI is empty or too small; review the template geometry")
+    # The layout should target the bubble's inner fill area, not its printed border.
+    return float(np.mean(crop < dark_pixel_threshold))
+
+
+def analyze_image(image_path: Path, layout: dict[str, Any], sheet_id: str,
+                  dark_pixel_threshold: int = 160, mark_ratio_min: float = 0.18,
+                  min_margin: float = 0.06) -> list[dict[str, str]]:
+    image = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        raise ValueError(f"Cannot read image: {image_path}")
+    rows = []
+    for question in layout["questions"]:
+        scores = {
+            str(option): roi_ink_ratio(image, roi, dark_pixel_threshold)
+            for option, roi in question["options"].items()
+        }
+        status, answer, confidence = classify_scores(scores, mark_ratio_min, min_margin)
+        rows.append({
+            "sheet_id": sheet_id,
+            "question_no": str(question["question_no"]),
+            "predicted_answer": answer,
+            "status": status,
+            "confidence": f"{confidence:.4f}",
+        })
+    return rows
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run the prototype OMR bubble reader on one aligned scan.")
+    parser.add_argument("--image", required=True, type=Path)
+    parser.add_argument("--layout", required=True, type=Path)
+    parser.add_argument("--sheet-id", required=True)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--dark-pixel-threshold", type=int, default=160)
+    parser.add_argument("--mark-ratio-min", type=float, default=0.18)
+    parser.add_argument("--min-margin", type=float, default=0.06)
+    args = parser.parse_args()
+    if not 0 <= args.dark_pixel_threshold <= 255:
+        raise ValueError("--dark-pixel-threshold must be 0..255")
+    layout = load_layout(args.layout)
+    rows = analyze_image(args.image, layout, args.sheet_id,
+                         args.dark_pixel_threshold, args.mark_ratio_min, args.min_margin)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["sheet_id", "question_no", "predicted_answer", "status", "confidence"])
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Processed {len(rows)} questions. Output: {args.out}")
+    print("WARNING: prototype only; page registration, identity validation and threshold calibration are not included.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(1)
