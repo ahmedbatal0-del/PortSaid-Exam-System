@@ -15,7 +15,7 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify_scores({"A": 0.40, "B": 0.31})[:2], ("MULTIPLE", ""))
 
     def test_close_scores_go_to_review(self):
-        self.assertEqual(classify_scores({"A": 0.25, "B": 0.22}, min_margin=0.06)[:2],
+        self.assertEqual(classify_scores({"A": 0.20, "B": 0.17}, min_margin=0.06)[:2],
                          ("REVIEW", ""))
 
     def test_invalid_threshold_rejected(self):

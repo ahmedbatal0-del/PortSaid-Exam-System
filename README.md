@@ -32,6 +32,7 @@
 
 ## اختبار محرك OMR
 راجع `docs/OMR_TEST_RUNNER_AR.md` لتنسيق ملفات الإجابات والتنبؤات وتشغيل أداة التقييم في `tools/omr/evaluate.py`. هذه الأداة تقيس مخرجات المحرك ولا تقوم بقراءة الصور بنفسها.
+لتشغيل اختبارات Backend وOMR محليًا: `python -m pip install -r backend/requirements-dev.txt` ثم `python -m pytest backend/tests` و`python -m unittest discover -s tools/omr -p "test_*.py"`.
 ## محرك قراءة أوراق الإجابة OMR
 - المحرك الأولي المعتمد على مناطق الفقاعات: `tools/omr/engine.py`.
 - شرح التشغيل والقيود: `docs/OMR_ENGINE_AR.md`.
