@@ -44,6 +44,10 @@ class ManualGradeCreate(BaseModel):
     answers: dict[str, str | None] = Field(min_length=1)
 
 
+class AnswerSheetIdentityCreate(BaseModel):
+    student_id: UUID
+
+
 class ExamOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID

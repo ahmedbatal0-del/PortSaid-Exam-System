@@ -1,9 +1,12 @@
+import base64
+import io
 import os
 import uuid
 from decimal import Decimal
 
 import psycopg
 import pytest
+from PIL import Image
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict
 
@@ -492,6 +495,13 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
         )
         assert incomplete.status_code == 422
 
+        with psycopg.connect(test_database_url) as connection:
+            issued_sheet_id = connection.execute(
+                """INSERT INTO answer_sheets (exam_id, student_id, status)
+                   VALUES (%s, %s, 'issued') RETURNING id""",
+                (exam_id, student_id),
+            ).fetchone()[0]
+
         graded = client.post(
             f"/api/v1/exams/{exam_id}/manual-grades",
             headers=headers,
@@ -502,6 +512,7 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
         assert graded.json()["max_score"] == 10
         assert graded.json()["correct_count"] == 1
         assert graded.json()["grading_version"] == "weighted-v1"
+        assert graded.json()["answer_sheet_id"] == str(issued_sheet_id)
 
         duplicate = client.post(
             f"/api/v1/exams/{exam_id}/manual-grades",
@@ -539,3 +550,162 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
     ]
     assert audit["score"] == "5.25"
     assert "answers" not in audit
+
+
+def test_answer_sheet_identity_ticket_and_intake_are_single_use(
+    test_database_url, monkeypatch, tmp_path
+):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.database_url", test_database_url)
+    monkeypatch.setattr(
+        "backend.app.routes.settings.answer_sheet_storage_dir", tmp_path
+    )
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية استقبال اصطناعية"),
+        ).fetchone()[0]
+        student_code = f"SYN-{uuid.uuid4().hex[:12]}"
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (student_code, "طالب اختبار اصطناعي", faculty_id),
+        ).fetchone()[0]
+        other_faculty_id = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية أخرى اصطناعية"),
+        ).fetchone()[0]
+        other_student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"SYN-{uuid.uuid4().hex[:12]}", "طالب من كلية أخرى", other_faculty_id),
+        ).fetchone()[0]
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-intake-password"
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin')""",
+            (username, hash_password(password), "Synthetic Intake Operator"),
+        )
+        exam_id = connection.execute(
+            """INSERT INTO exams
+                   (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                    total_marks, question_count, status)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 10, 3, 'open')
+               RETURNING id""",
+            (faculty_id, "مقرر استقبال اصطناعي", "امتحان استقبال تجريبي"),
+        ).fetchone()[0]
+        other_exam_id = connection.execute(
+            """INSERT INTO exams
+                   (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                    total_marks, question_count, status)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 10, 3, 'open')
+               RETURNING id""",
+            (faculty_id, "مقرر آخر اصطناعي", "امتحان آخر تجريبي"),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        wrong_faculty_student = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers,
+            json={"student_id": str(other_student_id)},
+        )
+        assert wrong_faculty_student.status_code == 422
+
+        issued = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers,
+            json={"student_id": str(student_id)},
+        )
+        assert issued.status_code == 201
+        assert student_code not in issued.json()["qr_payload"]
+        assert issued.json()["qr_payload"].startswith("portsaid-exam:v1:")
+
+        reissued = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers,
+            json={"student_id": str(student_id)},
+        )
+        assert reissued.status_code == 201
+        assert reissued.json()["answer_sheet_id"] == issued.json()["answer_sheet_id"]
+        assert reissued.json()["qr_payload"] != issued.json()["qr_payload"]
+
+        invalid_image = b"not an image"
+        invalid_file = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("scan.png", invalid_image, "image/png")},
+        )
+        assert invalid_file.status_code == 415
+
+        stale_qr = base64.b64decode(issued.json()["qr_code_png_base64"])
+        wrong_exam = client.post(
+            f"/api/v1/exams/{other_exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("scan.png", stale_qr, "image/png")},
+        )
+        assert wrong_exam.status_code == 422
+
+        stale_upload = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("scan.png", stale_qr, "image/png")},
+        )
+        assert stale_upload.status_code == 422
+
+        qr_code = Image.open(
+            io.BytesIO(base64.b64decode(reissued.json()["qr_code_png_base64"]))
+        ).convert("RGB")
+        paper = Image.new("RGB", (1200, 1600), "white")
+        paper.paste(qr_code, (80, 80))
+        scan_buffer = io.BytesIO()
+        paper.save(scan_buffer, format="PNG")
+        scan = scan_buffer.getvalue()
+        upload = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("scan.png", scan, "image/png")},
+        )
+        assert upload.status_code == 201, upload.text
+        assert upload.json()["identity_verified"] is True
+        assert upload.json()["status"] == "received"
+
+        duplicate = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("scan.png", scan, "image/png")},
+        )
+        assert duplicate.status_code == 409
+
+    with psycopg.connect(test_database_url) as connection:
+        sheet = connection.execute(
+            """SELECT status, image_storage_key, image_sha256, identity_token_hash,
+                      identity_verified_at, form_serial
+               FROM answer_sheets WHERE id = %s""",
+            (issued.json()["answer_sheet_id"],),
+        ).fetchone()
+        audit = connection.execute(
+            """SELECT details FROM audit_logs
+               WHERE entity_id = %s AND action = 'answer_sheet.received'""",
+            (issued.json()["answer_sheet_id"],),
+        ).fetchone()[0]
+
+    assert sheet[0] == "received"
+    assert sheet[1]
+    assert sheet[2] == upload.json()["image_sha256"]
+    assert sheet[3] is None
+    assert sheet[4] is not None
+    assert sheet[5] == issued.json()["answer_sheet_id"]
+    assert (tmp_path / sheet[1]).read_bytes() == scan
+    assert audit == {
+        "exam_id": str(exam_id),
+        "image_sha256": upload.json()["image_sha256"],
+    }

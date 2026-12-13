@@ -1,17 +1,30 @@
+import base64
 import csv
+import hashlib
+import hmac
 import io
+import logging
+import os
+import secrets
+import tempfile
+import warnings
 from decimal import Decimal
-from uuid import UUID
+from pathlib import Path
+from uuid import UUID, uuid4
 
+import cv2
+import numpy as np
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import File, Form, UploadFile
+from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from .config import settings
 from .schemas import (
     AnswerKeyUpdate,
+    AnswerSheetIdentityCreate,
     ExamCreate,
     ExamStatusUpdate,
     FacultyCreate,
@@ -23,6 +36,102 @@ from .auth import get_current_user, require_roles, enforce_faculty_scope
 router = APIRouter(prefix="/api/v1", tags=["Academic operations"], dependencies=[Depends(get_current_user)])
 MAX_STUDENT_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_STUDENT_IMPORT_ROWS = 5000
+MAX_ANSWER_SHEET_BYTES = 10 * 1024 * 1024
+MAX_ANSWER_SHEET_PIXELS = 20_000_000
+logger = logging.getLogger(__name__)
+
+
+def create_identity_qr(payload: str) -> str:
+    try:
+        image = cv2.QRCodeEncoder_create().encode(payload)
+        image = cv2.copyMakeBorder(
+            image, 4, 4, 4, 4, cv2.BORDER_CONSTANT, value=255
+        )
+        image = cv2.resize(
+            image, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST
+        )
+        encoded, png = cv2.imencode(".png", image)
+        if not encoded:
+            raise HTTPException(status_code=503, detail="Could not create QR identity")
+        return base64.b64encode(png).decode("ascii")
+    except cv2.error as exc:
+        raise HTTPException(
+            status_code=503, detail="Could not create QR identity"
+        ) from exc
+
+
+def read_identity_qr(content: bytes) -> tuple[str, str, str]:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(content)) as image:
+                image_format = image.format
+                if image_format not in {"JPEG", "PNG"}:
+                    raise HTTPException(
+                        status_code=415,
+                        detail="Answer-sheet scans must be JPEG or PNG images",
+                    )
+                if image.width * image.height > MAX_ANSWER_SHEET_PIXELS:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Answer-sheet image exceeds the pixel limit",
+                    )
+                image.verify()
+    except HTTPException:
+        raise
+    except (
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+        OSError,
+        UnidentifiedImageError,
+    ) as exc:
+        raise HTTPException(
+            status_code=415, detail="Uploaded file is not a valid JPEG or PNG image"
+        ) from exc
+
+    try:
+        decoded = cv2.imdecode(
+            np.frombuffer(content, dtype=np.uint8), cv2.IMREAD_COLOR
+        )
+        if decoded is None:
+            raise HTTPException(
+                status_code=415, detail="Could not decode answer-sheet image"
+            )
+        payload, _, _ = cv2.QRCodeDetector().detectAndDecode(decoded)
+    except cv2.error as exc:
+        raise HTTPException(
+            status_code=415, detail="Could not decode answer-sheet image"
+        ) from exc
+
+    parts = payload.split(":")
+    if len(parts) != 4 or parts[:2] != ["portsaid-exam", "v1"]:
+        raise HTTPException(
+            status_code=422, detail="A valid answer-sheet identity QR is required"
+        )
+    try:
+        sheet_id = str(UUID(parts[2]))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="A valid answer-sheet identity QR is required"
+        ) from exc
+    token = parts[3]
+    if len(token) != 43 or any(
+        character not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+        for character in token
+    ):
+        raise HTTPException(
+            status_code=422, detail="A valid answer-sheet identity QR is required"
+        )
+    return sheet_id, token, image_format
+
+
+def cleanup_upload_paths(*paths: Path | None) -> None:
+    for path in paths:
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Could not clean up an incomplete answer-sheet upload")
 
 
 def validate_answer_key(answer_key: dict[str, str], question_count: int) -> None:
@@ -544,6 +653,248 @@ def update_exam_status(
         raise HTTPException(status_code=503, detail="Could not update exam status") from exc
 
 
+@router.post("/exams/{exam_id}/answer-sheet-identities", status_code=201)
+def issue_answer_sheet_identity(
+    exam_id: UUID,
+    payload: AnswerSheetIdentityCreate,
+    user=Depends(
+        require_roles(
+            "super_admin", "university_admin", "faculty_admin", "exam_operator"
+        )
+    ),
+):
+    token = secrets.token_urlsafe(32)
+    sheet_id = uuid4()
+    token_hash = hashlib.sha256(token.encode("ascii")).digest()
+
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, faculty_id, status FROM exams WHERE id = %s FOR UPDATE",
+                (exam_id,),
+            )
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            if exam["status"] != "open":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Answer-sheet identities can only be issued for open exams",
+                )
+
+            cur.execute(
+                """SELECT id FROM students
+                   WHERE id = %s AND faculty_id = %s AND is_active = TRUE""",
+                (payload.student_id, exam["faculty_id"]),
+            )
+            if not cur.fetchone():
+                raise HTTPException(
+                    status_code=422,
+                    detail="Student is inactive, unknown, or belongs to another faculty",
+                )
+
+            cur.execute(
+                """SELECT id, status, image_storage_key FROM answer_sheets
+                   WHERE exam_id = %s AND student_id = %s FOR UPDATE""",
+                (exam_id, payload.student_id),
+            )
+            existing_sheet = cur.fetchone()
+            if existing_sheet:
+                if existing_sheet["status"] != "issued" or existing_sheet["image_storage_key"]:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="An answer sheet already exists for this student and exam",
+                    )
+                sheet_id = existing_sheet["id"]
+                action = "answer_sheet.identity_reissued"
+            else:
+                action = "answer_sheet.identity_issued"
+
+            qr_payload = f"portsaid-exam:v1:{sheet_id}:{token}"
+            qr_image = create_identity_qr(qr_payload)
+            if existing_sheet:
+                cur.execute(
+                    """UPDATE answer_sheets
+                       SET identity_token_hash = %s, form_serial = %s
+                       WHERE id = %s""",
+                    (token_hash, str(sheet_id), sheet_id),
+                )
+            else:
+                cur.execute(
+                    """INSERT INTO answer_sheets
+                           (id, exam_id, student_id, form_serial, status,
+                            identity_token_hash)
+                       VALUES (%s, %s, %s, %s, 'issued', %s)""",
+                    (sheet_id, exam_id, payload.student_id, str(sheet_id), token_hash),
+                )
+
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                (
+                    user["id"],
+                    action,
+                    "answer_sheet",
+                    sheet_id,
+                    Jsonb({"exam_id": str(exam_id)}),
+                ),
+            )
+        return {
+            "answer_sheet_id": sheet_id,
+            "exam_id": exam_id,
+            "status": "issued",
+            "qr_payload": qr_payload,
+            "qr_code_png_base64": qr_image,
+        }
+    except HTTPException:
+        raise
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="An answer sheet already exists for this student and exam",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="Could not issue answer-sheet identity"
+        ) from exc
+
+
+@router.post("/exams/{exam_id}/answer-sheets/intake", status_code=201)
+async def receive_answer_sheet(
+    exam_id: UUID,
+    file: UploadFile = File(...),
+    user=Depends(
+        require_roles(
+            "super_admin", "university_admin", "faculty_admin", "exam_operator"
+        )
+    ),
+):
+    try:
+        content = await file.read(MAX_ANSWER_SHEET_BYTES + 1)
+    finally:
+        await file.close()
+    if len(content) > MAX_ANSWER_SHEET_BYTES:
+        raise HTTPException(
+            status_code=413, detail="Answer-sheet image exceeds the 10 MB limit"
+        )
+    sheet_id_text, token, image_format = read_identity_qr(content)
+    token_hash = hashlib.sha256(token.encode("ascii")).digest()
+    image_digest = hashlib.sha256(content).hexdigest()
+    extension = "jpg" if image_format == "JPEG" else "png"
+    storage_key = (
+        Path(str(exam_id))
+        / sheet_id_text
+        / f"{uuid4().hex}.{extension}"
+    ).as_posix()
+    storage_root = Path(settings.answer_sheet_storage_dir)
+    stored_path = storage_root / storage_key
+    temporary_path = None
+
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT sheet.id, sheet.student_id, sheet.status,
+                          sheet.identity_token_hash, exam.faculty_id,
+                          exam.status AS exam_status, student.is_active,
+                          student.faculty_id AS student_faculty_id
+                   FROM answer_sheets AS sheet
+                   JOIN exams AS exam ON exam.id = sheet.exam_id
+                   JOIN students AS student ON student.id = sheet.student_id
+                   WHERE sheet.id = %s AND sheet.exam_id = %s
+                   FOR UPDATE OF sheet, exam""",
+                (sheet_id_text, exam_id),
+            )
+            sheet = cur.fetchone()
+            if not sheet:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Answer-sheet identity is invalid for this exam",
+                )
+            enforce_faculty_scope(user, sheet["faculty_id"])
+            if sheet["exam_status"] not in ("open", "closed"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Answer sheets can only be received for open or closed exams",
+                )
+            if sheet["status"] != "issued" or sheet["identity_token_hash"] is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This answer-sheet identity has already been used",
+                )
+            if not hmac.compare_digest(sheet["identity_token_hash"], token_hash):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Answer-sheet identity is invalid or expired",
+                )
+            if (
+                not sheet["is_active"]
+                or sheet["student_faculty_id"] != sheet["faculty_id"]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="The identified student is no longer eligible for this exam",
+                )
+
+            stored_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=stored_path.parent, prefix=".incoming-", delete=False
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+                temporary_file.write(content)
+                temporary_file.flush()
+                os.fsync(temporary_file.fileno())
+            os.replace(temporary_path, stored_path)
+            temporary_path = None
+
+            cur.execute(
+                """UPDATE answer_sheets
+                   SET image_storage_key = %s, image_sha256 = %s,
+                       identity_verified_at = NOW(), identity_token_hash = NULL,
+                       status = 'received'
+                   WHERE id = %s AND status = 'issued'
+                   RETURNING id""",
+                (storage_key, image_digest, sheet_id_text),
+            )
+            if not cur.fetchone():
+                raise HTTPException(
+                    status_code=409,
+                    detail="This answer-sheet identity has already been used",
+                )
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                (
+                    user["id"],
+                    "answer_sheet.received",
+                    "answer_sheet",
+                    sheet_id_text,
+                    Jsonb(
+                        {
+                            "exam_id": str(exam_id),
+                            "image_sha256": image_digest,
+                        }
+                    ),
+                ),
+            )
+        stored_path = None
+        return {
+            "answer_sheet_id": sheet_id_text,
+            "exam_id": exam_id,
+            "status": "received",
+            "identity_verified": True,
+            "image_sha256": image_digest,
+        }
+    except HTTPException:
+        cleanup_upload_paths(temporary_path, stored_path)
+        raise
+    except Exception as exc:
+        cleanup_upload_paths(temporary_path, stored_path)
+        raise HTTPException(
+            status_code=503, detail="Could not store answer sheet"
+        ) from exc
+
+
 @router.post("/exams/{exam_id}/manual-grades", status_code=201)
 def manually_grade_exam(
     exam_id: UUID,
@@ -639,19 +990,40 @@ def manually_grade_exam(
                 Decimal("0"),
             )
             cur.execute(
-                """INSERT INTO answer_sheets
-                       (exam_id, student_id, review_required, status)
-                   VALUES (%s, %s, FALSE, 'graded')
-                   RETURNING id""",
+                """SELECT id FROM answer_sheets
+                   WHERE exam_id = %s AND student_id = %s FOR UPDATE""",
                 (exam_id, payload.student_id),
             )
-            answer_sheet_id = cur.fetchone()["id"]
+            existing_sheet = cur.fetchone()
+            if existing_sheet:
+                answer_sheet_id = existing_sheet["id"]
+                cur.execute(
+                    """UPDATE answer_sheets
+                       SET review_required = FALSE, status = 'graded',
+                           identity_token_hash = NULL
+                       WHERE id = %s""",
+                    (answer_sheet_id,),
+                )
+            else:
+                cur.execute(
+                    """INSERT INTO answer_sheets
+                           (exam_id, student_id, review_required, status)
+                       VALUES (%s, %s, FALSE, 'graded')
+                       RETURNING id""",
+                    (exam_id, payload.student_id),
+                )
+                answer_sheet_id = cur.fetchone()["id"]
             for question in sorted(expected_questions, key=int):
                 cur.execute(
                     """INSERT INTO scanned_answers
                            (answer_sheet_id, question_number, reviewed_answer,
                             reviewed_by, reviewed_at, is_ambiguous)
-                       VALUES (%s, %s, %s, %s, NOW(), FALSE)""",
+                       VALUES (%s, %s, %s, %s, NOW(), FALSE)
+                       ON CONFLICT (answer_sheet_id, question_number) DO UPDATE
+                       SET reviewed_answer = EXCLUDED.reviewed_answer,
+                           reviewed_by = EXCLUDED.reviewed_by,
+                           reviewed_at = EXCLUDED.reviewed_at,
+                           is_ambiguous = FALSE""",
                     (
                         answer_sheet_id,
                         int(question),
