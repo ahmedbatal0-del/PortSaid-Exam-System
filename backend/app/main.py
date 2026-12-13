@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import psycopg
 
 from .config import settings
+from .upload_limits import UploadBodyLimitMiddleware
 
 
 @asynccontextmanager
@@ -18,6 +19,8 @@ app = FastAPI(
     description="Development API. Security controls are in progress; not approved for production.",
     lifespan=lifespan,
 )
+
+app.add_middleware(UploadBodyLimitMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
