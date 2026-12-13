@@ -1,3 +1,19 @@
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM answer_sheets
+        WHERE student_id IS NOT NULL
+        GROUP BY exam_id, student_id
+        HAVING COUNT(*) > 1
+    ) THEN
+        RAISE EXCEPTION
+            'Migration 005 cannot create the exam/student unique index: duplicate answer_sheets rows exist'
+            USING HINT = 'Review duplicate rows and preserve the correct scan/audit history before retrying the migration. No rows were deleted automatically.';
+    END IF;
+END
+$$;
+
 ALTER TABLE answer_sheets
     DROP CONSTRAINT IF EXISTS answer_sheets_status_check,
     ADD CONSTRAINT answer_sheets_status_check
