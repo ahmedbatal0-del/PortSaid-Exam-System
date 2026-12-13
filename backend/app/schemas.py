@@ -30,6 +30,10 @@ class ExamCreate(BaseModel):
     answer_key: dict[str, str] = Field(default_factory=dict)
 
 
+class AnswerKeyUpdate(BaseModel):
+    answer_key: dict[str, str] = Field(min_length=1)
+
+
 class ExamOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID

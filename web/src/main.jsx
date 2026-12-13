@@ -30,6 +30,8 @@ function App() {
   const [examDate, setExamDate] = useState('');
   const [examQuestions, setExamQuestions] = useState(20);
   const [examMarks, setExamMarks] = useState(20);
+  const [answerKeyExam, setAnswerKeyExam] = useState('');
+  const [answerKeyText, setAnswerKeyText] = useState('');
 
   async function request(path, options = {}) {
     const response = await fetch(`${API}${path}`, {
@@ -114,6 +116,36 @@ function App() {
     } catch (e) { setNotice(e.message); }
   }
 
+  async function loadAnswerKey(examId) {
+    setAnswerKeyExam(examId);
+    setAnswerKeyText('');
+    if (!examId) return;
+    try {
+      const exam = await request(`/api/v1/exams/${examId}`);
+      setAnswerKeyText(JSON.stringify(exam.answer_key || {}, null, 2));
+    } catch (e) { setNotice(e.message); }
+  }
+
+  async function saveAnswerKey(event) {
+    event.preventDefault();
+    let answerKey;
+    try {
+      answerKey = JSON.parse(answerKeyText);
+      if (!answerKey || typeof answerKey !== 'object' || Array.isArray(answerKey)) throw new Error();
+    } catch {
+      setNotice('أدخل مفتاح إجابة صحيحًا بصيغة JSON.');
+      return;
+    }
+    try {
+      const result = await request(`/api/v1/exams/${answerKeyExam}/answer-key`, {
+        method: 'PUT',
+        body: JSON.stringify({ answer_key: answerKey })
+      });
+      setAnswerKeyText(JSON.stringify(result.answer_key, null, 2));
+      setNotice('تم حفظ مفتاح الإجابة للمسودة.');
+    } catch (e) { setNotice(e.message); }
+  }
+
   const menu = [
     ['overview', 'لوحة المعلومات', LayoutDashboard],
     ['faculties', 'إدارة الكليات', Building2],
@@ -145,7 +177,7 @@ function App() {
         </>}
         {active === 'faculties' && <section className="panel"><div className="panel-head"><div><h3>إدارة الكليات</h3><p>إضافة الكليات وعرض المسجل منها</p></div></div><form className="form-grid" onSubmit={addFaculty}><Field label="كود الكلية"><input required value={facultyCode} onChange={e=>setFacultyCode(e.target.value)} placeholder="مثال: FOS"/></Field><Field label="اسم الكلية"><input required value={facultyName} onChange={e=>setFacultyName(e.target.value)} placeholder="اسم الكلية"/></Field><button className="primary">إضافة كلية</button></form><DataTable headers={['الكود','اسم الكلية','الحالة']} rows={faculties.map(f=>[f.code,f.name_ar,f.is_active?'نشطة':'موقوفة'])}/></section>}
         {active === 'students' && <section className="panel"><div className="panel-head"><div><h3>إدارة الطلاب</h3><p>تسجيل طالب جديد واستيراد ملف CSV</p></div></div><form className="form-grid" onSubmit={addStudent}><Field label="الرقم الجامعي"><input required value={studentCode} onChange={e=>setStudentCode(e.target.value)}/></Field><Field label="اسم الطالب"><input required value={studentName} onChange={e=>setStudentName(e.target.value)}/></Field><Field label="الكلية"><select required value={studentFaculty} onChange={e=>setStudentFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><button className="primary">تسجيل الطالب</button></form><form className="form-grid" onSubmit={importStudents}><Field label="كلية السجلات"><select required value={studentImportFaculty} onChange={e=>setStudentImportFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><Field label="ملف CSV"><input required type="file" accept=".csv,text/csv" onChange={e=>setStudentImportFile(e.target.files?.[0] || null)}/></Field><div className="field"><span>الأعمدة المطلوبة</span><small dir="ltr">student_code,full_name,academic_year (optional)</small></div><button className="primary">استيراد الطلاب</button></form><DataTable headers={['الرقم الجامعي','اسم الطالب','الكلية']} rows={students.map(s=>[s.student_code,s.full_name,faculties.find(f=>f.id===s.faculty_id)?.name_ar || '—'])}/></section>}
-        {active === 'exams' && <section className="panel"><div className="panel-head"><div><h3>إدارة الامتحانات</h3><p>إنشاء امتحان جديد ومتابعة حالته</p></div></div><form className="form-grid" onSubmit={addExam}><Field label="اسم الامتحان"><input required value={examTitle} onChange={e=>setExamTitle(e.target.value)}/></Field><Field label="المقرر"><input required value={examCourse} onChange={e=>setExamCourse(e.target.value)}/></Field><Field label="الكلية"><select required value={examFaculty} onChange={e=>setExamFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><Field label="تاريخ الامتحان"><input required type="date" value={examDate} onChange={e=>setExamDate(e.target.value)}/></Field><Field label="عدد الأسئلة"><input type="number" min="1" max="500" required value={examQuestions} onChange={e=>setExamQuestions(e.target.value)}/></Field><Field label="الدرجة النهائية"><input type="number" min="1" required value={examMarks} onChange={e=>setExamMarks(e.target.value)}/></Field><button className="primary">إنشاء مسودة امتحان</button></form><ExamTable exams={exams}/></section>}
+        {active === 'exams' && <section className="panel"><div className="panel-head"><div><h3>إدارة الامتحانات</h3><p>إنشاء امتحان جديد ومتابعة حالته</p></div></div><form className="form-grid" onSubmit={addExam}><Field label="اسم الامتحان"><input required value={examTitle} onChange={e=>setExamTitle(e.target.value)}/></Field><Field label="المقرر"><input required value={examCourse} onChange={e=>setExamCourse(e.target.value)}/></Field><Field label="الكلية"><select required value={examFaculty} onChange={e=>setExamFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><Field label="تاريخ الامتحان"><input required type="date" value={examDate} onChange={e=>setExamDate(e.target.value)}/></Field><Field label="عدد الأسئلة"><input type="number" min="1" max="500" required value={examQuestions} onChange={e=>setExamQuestions(e.target.value)}/></Field><Field label="الدرجة النهائية"><input type="number" min="1" required value={examMarks} onChange={e=>setExamMarks(e.target.value)}/></Field><button className="primary">إنشاء مسودة امتحان</button></form><ExamTable exams={exams}/><form className="form-grid answer-key-form" onSubmit={saveAnswerKey}><Field label="مسودة الامتحان"><select required value={answerKeyExam} onChange={e=>loadAnswerKey(e.target.value)}><option value="">اختر مسودة</option>{exams.filter(exam=>exam.status==='draft').map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title}</option>)}</select></Field><Field label="مفتاح الإجابة (JSON: رقم السؤال ثم الإجابة)"><textarea required rows="7" dir="ltr" value={answerKeyText} onChange={e=>setAnswerKeyText(e.target.value)} placeholder={'{\n  \"1\": \"A\",\n  \"2\": \"B\"\n}'}/></Field><button className="primary" disabled={!answerKeyExam}>حفظ المفتاح</button></form></section>}
         {['scanning','reports','settings'].includes(active) && <section className="panel empty-state"><div className="empty-icon"><Settings size={30}/></div><h3>{title}</h3><p>هذه الوحدة ضمن مراحل التطوير التالية. لن يتم تفعيل المسح أو اعتماد النتائج قبل إتمام المعايرة والاختبارات والصلاحيات.</p><span className="tag">قيد التطوير</span></section>}
         <footer>جامعة بورسعيد · نظام التصحيح الإلكتروني الذكي <span>نسخة التطوير 0.1</span></footer>
       </div>

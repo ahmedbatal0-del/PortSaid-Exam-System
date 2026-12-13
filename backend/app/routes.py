@@ -9,12 +9,27 @@ from pydantic import ValidationError
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from .config import settings
-from .schemas import FacultyCreate, StudentCreate, ExamCreate
+from .schemas import AnswerKeyUpdate, FacultyCreate, StudentCreate, ExamCreate
 from .auth import get_current_user, require_roles, enforce_faculty_scope
 
 router = APIRouter(prefix="/api/v1", tags=["Academic operations"], dependencies=[Depends(get_current_user)])
 MAX_STUDENT_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_STUDENT_IMPORT_ROWS = 5000
+
+
+def validate_answer_key(answer_key: dict[str, str], question_count: int) -> None:
+    if any(
+        not question.isdigit()
+        or int(question) < 1
+        or int(question) > question_count
+        or not answer.strip()
+        or len(answer) > 10
+        for question, answer in answer_key.items()
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Answer key must contain non-empty answers for valid question numbers",
+        )
 
 
 def connect():
@@ -249,11 +264,7 @@ async def import_students(
 @router.post("/exams", status_code=201)
 def create_exam(payload: ExamCreate, user=Depends(require_roles("super_admin", "university_admin", "faculty_admin"))):
     enforce_faculty_scope(user, payload.faculty_id)
-    if payload.answer_key and any(
-        not str(k).isdigit() or int(k) < 1 or int(k) > payload.question_count
-        for k in payload.answer_key
-    ):
-        raise HTTPException(status_code=422, detail="Answer key question numbers must be within question_count")
+    validate_answer_key(payload.answer_key, payload.question_count)
     try:
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
@@ -311,3 +322,87 @@ def list_exams(
             return cur.fetchall()
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
+@router.get("/exams/{exam_id}")
+def get_exam(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin")),
+):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, faculty_id, course_code, course_name, exam_title, exam_date,
+                          duration_minutes, total_marks, question_count, answer_key, status, created_at
+                   FROM exams WHERE id = %s""",
+                (exam_id,),
+            )
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            return exam
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
+@router.put("/exams/{exam_id}/answer-key")
+def update_exam_answer_key(
+    exam_id: UUID,
+    payload: AnswerKeyUpdate,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin")),
+):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, faculty_id, question_count, status
+                   FROM exams WHERE id = %s FOR UPDATE""",
+                (exam_id,),
+            )
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            if exam["status"] != "draft":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Answer keys can only be changed while an exam is a draft",
+                )
+            cur.execute(
+                "SELECT 1 FROM answer_sheets WHERE exam_id = %s LIMIT 1",
+                (exam_id,),
+            )
+            if cur.fetchone():
+                raise HTTPException(
+                    status_code=409,
+                    detail="Answer keys cannot be changed after answer sheets are received",
+                )
+            validate_answer_key(payload.answer_key, exam["question_count"])
+            cur.execute(
+                "UPDATE exams SET answer_key = %s WHERE id = %s RETURNING answer_key",
+                (Jsonb(payload.answer_key), exam_id),
+            )
+            answer_key = cur.fetchone()["answer_key"]
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                (
+                    user["id"],
+                    "exam.answer_key.updated",
+                    "exam",
+                    exam_id,
+                    Jsonb(
+                        {
+                            "question_count": len(answer_key),
+                            "faculty_id": str(exam["faculty_id"]),
+                        }
+                    ),
+                ),
+            )
+            return {"exam_id": exam_id, "answer_key": answer_key}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not update answer key") from exc

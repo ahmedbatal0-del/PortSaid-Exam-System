@@ -304,3 +304,75 @@ def test_student_csv_import_rejects_malformed_headers_and_unknown_faculty(
 
     assert malformed.status_code == 422
     assert unknown_faculty.status_code == 422
+
+
+def test_answer_key_editing_is_scoped_audited_and_locked_after_sheets(
+    test_database_url, monkeypatch
+):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية امتحان اصطناعية"),
+        ).fetchone()[0]
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-exam-password"
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, hash_password(password), "Synthetic Exam Admin"),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+                   (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                    total_marks, question_count)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 10, 3)
+               RETURNING id""",
+            (faculty_id, "اختبار اصطناعي", "امتحان تجريبي"),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        exam = client.get(f"/api/v1/exams/{exam_id}", headers=headers)
+        assert exam.status_code == 200
+        assert exam.json()["answer_key"] == {}
+
+        invalid_key = client.put(
+            f"/api/v1/exams/{exam_id}/answer-key",
+            headers=headers,
+            json={"answer_key": {"4": "A"}},
+        )
+        assert invalid_key.status_code == 422
+
+        updated_key = client.put(
+            f"/api/v1/exams/{exam_id}/answer-key",
+            headers=headers,
+            json={"answer_key": {"1": "B", "3": "D"}},
+        )
+        assert updated_key.status_code == 200
+        assert updated_key.json()["answer_key"] == {"1": "B", "3": "D"}
+
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute(
+                "INSERT INTO answer_sheets (exam_id) VALUES (%s)", (exam_id,)
+            )
+        locked_key = client.put(
+            f"/api/v1/exams/{exam_id}/answer-key",
+            headers=headers,
+            json={"answer_key": {"1": "A"}},
+        )
+        assert locked_key.status_code == 409
+
+    with psycopg.connect(test_database_url) as connection:
+        audit = connection.execute(
+            """SELECT details FROM audit_logs
+               WHERE actor_id = %s AND action = 'exam.answer_key.updated'""",
+            (user_id,),
+        ).fetchone()[0]
+    assert audit == {"question_count": 2, "faculty_id": str(faculty_id)}
