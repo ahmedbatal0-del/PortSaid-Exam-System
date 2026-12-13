@@ -10,7 +10,14 @@ from pydantic import ValidationError
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from .config import settings
-from .schemas import AnswerKeyUpdate, FacultyCreate, StudentCreate, ExamCreate
+from .schemas import (
+    AnswerKeyUpdate,
+    ExamCreate,
+    ExamStatusUpdate,
+    FacultyCreate,
+    ManualGradeCreate,
+    StudentCreate,
+)
 from .auth import get_current_user, require_roles, enforce_faculty_scope
 
 router = APIRouter(prefix="/api/v1", tags=["Academic operations"], dependencies=[Depends(get_current_user)])
@@ -463,3 +470,259 @@ def update_exam_answer_key(
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not update answer key") from exc
+
+
+@router.patch("/exams/{exam_id}/status")
+def update_exam_status(
+    exam_id: UUID,
+    payload: ExamStatusUpdate,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin")),
+):
+    transitions = {
+        "draft": "approved",
+        "approved": "open",
+        "open": "closed",
+    }
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, faculty_id, status, question_count, total_marks, answer_key
+                   FROM exams WHERE id = %s FOR UPDATE""",
+                (exam_id,),
+            )
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            if transitions.get(exam["status"]) != payload.status:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Exam cannot transition from {exam['status']} to {payload.status}",
+                )
+            if payload.status in ("approved", "open"):
+                cur.execute(
+                    """SELECT question_number, marks FROM exam_question_marks
+                       WHERE exam_id = %s""",
+                    (exam_id,),
+                )
+                question_marks = {
+                    str(row["question_number"]): row["marks"]
+                    for row in cur.fetchall()
+                }
+                expected_questions = {
+                    str(number) for number in range(1, exam["question_count"] + 1)
+                }
+                if (
+                    set(exam["answer_key"]) != expected_questions
+                    or set(question_marks) != expected_questions
+                    or sum(question_marks.values(), Decimal("0"))
+                    != exam["total_marks"]
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Complete the answer key and question weights before approval",
+                    )
+            cur.execute(
+                "UPDATE exams SET status = %s WHERE id = %s",
+                (payload.status, exam_id),
+            )
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                (
+                    user["id"],
+                    "exam.status.changed",
+                    "exam",
+                    exam_id,
+                    Jsonb({"from": exam["status"], "to": payload.status}),
+                ),
+            )
+        return {"exam_id": exam_id, "status": payload.status}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not update exam status") from exc
+
+
+@router.post("/exams/{exam_id}/manual-grades", status_code=201)
+def manually_grade_exam(
+    exam_id: UUID,
+    payload: ManualGradeCreate,
+    user=Depends(
+        require_roles(
+            "super_admin", "university_admin", "faculty_admin", "reviewer"
+        )
+    ),
+):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, faculty_id, status, question_count, total_marks, answer_key
+                   FROM exams WHERE id = %s FOR UPDATE""",
+                (exam_id,),
+            )
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            if exam["status"] != "closed":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Manual grading is available only after the exam is closed",
+                )
+
+            expected_questions = {
+                str(number) for number in range(1, exam["question_count"] + 1)
+            }
+            if set(payload.answers) != expected_questions:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Provide an answer or null for every question",
+                )
+            answers = {}
+            for question, answer in payload.answers.items():
+                normalized_answer = answer.strip() if answer else ""
+                if len(normalized_answer) > 10:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Invalid answer for question {question}",
+                    )
+                answers[question] = normalized_answer.upper() or None
+
+            cur.execute(
+                """SELECT question_number, marks FROM exam_question_marks
+                   WHERE exam_id = %s ORDER BY question_number""",
+                (exam_id,),
+            )
+            question_marks = {
+                str(row["question_number"]): row["marks"] for row in cur.fetchall()
+            }
+            if (
+                set(exam["answer_key"]) != expected_questions
+                or set(question_marks) != expected_questions
+                or sum(question_marks.values(), Decimal("0")) != exam["total_marks"]
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Complete the answer key and question weights before grading",
+                )
+
+            cur.execute(
+                """SELECT id FROM students
+                   WHERE id = %s AND faculty_id = %s AND is_active = TRUE""",
+                (payload.student_id, exam["faculty_id"]),
+            )
+            if not cur.fetchone():
+                raise HTTPException(
+                    status_code=422,
+                    detail="Student is inactive, unknown, or belongs to another faculty",
+                )
+            cur.execute(
+                """SELECT 1 FROM exam_results
+                   WHERE exam_id = %s AND student_id = %s""",
+                (exam_id, payload.student_id),
+            )
+            if cur.fetchone():
+                raise HTTPException(
+                    status_code=409,
+                    detail="A result already exists for this student and exam",
+                )
+
+            correct_questions = {
+                question
+                for question, answer in answers.items()
+                if answer is not None
+                and answer == exam["answer_key"][question].strip().upper()
+            }
+            score = sum(
+                (question_marks[question] for question in correct_questions),
+                Decimal("0"),
+            )
+            cur.execute(
+                """INSERT INTO answer_sheets
+                       (exam_id, student_id, review_required, status)
+                   VALUES (%s, %s, FALSE, 'graded')
+                   RETURNING id""",
+                (exam_id, payload.student_id),
+            )
+            answer_sheet_id = cur.fetchone()["id"]
+            for question in sorted(expected_questions, key=int):
+                cur.execute(
+                    """INSERT INTO scanned_answers
+                           (answer_sheet_id, question_number, reviewed_answer,
+                            reviewed_by, reviewed_at, is_ambiguous)
+                       VALUES (%s, %s, %s, %s, NOW(), FALSE)""",
+                    (
+                        answer_sheet_id,
+                        int(question),
+                        answers[question],
+                        user["id"],
+                    ),
+                )
+            cur.execute(
+                """INSERT INTO exam_results
+                       (answer_sheet_id, student_id, exam_id, score, max_score,
+                        grading_version, verified_by, verified_at)
+                   VALUES (%s, %s, %s, %s, %s, 'weighted-v1', %s, NOW())
+                   RETURNING id""",
+                (
+                    answer_sheet_id,
+                    payload.student_id,
+                    exam_id,
+                    score,
+                    exam["total_marks"],
+                    user["id"],
+                ),
+            )
+            result_id = cur.fetchone()["id"]
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                (
+                    user["id"],
+                    "exam_result.manually_graded",
+                    "exam_result",
+                    result_id,
+                    Jsonb(
+                        {
+                            "answer_sheet_id": str(answer_sheet_id),
+                            "score": format(score, ".2f"),
+                            "max_score": format(exam["total_marks"], ".2f"),
+                            "correct_count": len(correct_questions),
+                        }
+                    ),
+                ),
+            )
+
+        return {
+            "result_id": result_id,
+            "answer_sheet_id": answer_sheet_id,
+            "student_id": payload.student_id,
+            "score": score,
+            "max_score": exam["total_marks"],
+            "grading_version": "weighted-v1",
+            "correct_count": len(correct_questions),
+            "question_results": [
+                {
+                    "question_number": int(question),
+                    "answer": answers[question],
+                    "correct_answer": exam["answer_key"][question],
+                    "marks_awarded": (
+                        question_marks[question]
+                        if question in correct_questions
+                        else Decimal("0")
+                    ),
+                    "max_marks": question_marks[question],
+                }
+                for question in sorted(expected_questions, key=int)
+            ],
+        }
+    except HTTPException:
+        raise
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="A result already exists for this student and exam",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not grade answer sheet") from exc
