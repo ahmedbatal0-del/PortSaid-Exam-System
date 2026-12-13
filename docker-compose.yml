@@ -7,7 +7,6 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U exam_user -d exam_system"]
       interval: 5s
@@ -16,7 +15,9 @@ services:
     restart: unless-stopped
 
   api:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     environment:
       DATABASE_URL: postgresql://exam_user:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/exam_system
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
