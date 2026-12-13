@@ -22,17 +22,27 @@ function App() {
   const [studentCode, setStudentCode] = useState('');
   const [studentName, setStudentName] = useState('');
   const [studentFaculty, setStudentFaculty] = useState('');
+  const [studentImportFaculty, setStudentImportFaculty] = useState('');
+  const [studentImportFile, setStudentImportFile] = useState(null);
   const [examTitle, setExamTitle] = useState('');
   const [examCourse, setExamCourse] = useState('');
   const [examFaculty, setExamFaculty] = useState('');
   const [examDate, setExamDate] = useState('');
   const [examQuestions, setExamQuestions] = useState(20);
   const [examMarks, setExamMarks] = useState(20);
+  const [answerKeyExam, setAnswerKeyExam] = useState('');
+  const [answerKeyText, setAnswerKeyText] = useState('');
+  const [questionMarksText, setQuestionMarksText] = useState('');
+  const [statusExam, setStatusExam] = useState('');
+  const [manualGradeExam, setManualGradeExam] = useState('');
+  const [manualGradeStudent, setManualGradeStudent] = useState('');
+  const [manualAnswersText, setManualAnswersText] = useState('');
+  const [manualGradeResult, setManualGradeResult] = useState(null);
 
   async function request(path, options = {}) {
     const response = await fetch(`${API}${path}`, {
       ...options,
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(options.headers || {}) }
+      headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(options.headers || {}) }
     });
     const body = await response.json().catch(() => ({}));
     if (response.status === 401 && path !== '/api/v1/auth/token') { sessionStorage.removeItem('exam_access_token'); setToken(''); }
@@ -85,6 +95,21 @@ function App() {
     } catch (e) { setNotice(e.message); }
   }
 
+  async function importStudents(event) {
+    event.preventDefault();
+    if (!studentImportFile) { setNotice('اختر ملف CSV للاستيراد.'); return; }
+    const form = new FormData();
+    form.append('faculty_id', studentImportFaculty);
+    form.append('file', studentImportFile);
+    try {
+      const result = await request('/api/v1/students/import', { method: 'POST', body: form });
+      setStudentImportFile(null);
+      event.target.reset();
+      await refresh();
+      setNotice(`تم استيراد ${result.imported_count} طالب بنجاح.`);
+    } catch (e) { setNotice(e.message); }
+  }
+
   async function addExam(event) {
     event.preventDefault();
     try {
@@ -94,6 +119,77 @@ function App() {
         question_count: Number(examQuestions), answer_key: {}
       }) });
       setExamTitle(''); setExamCourse(''); setNotice('تم إنشاء الامتحان كمسودة دون مفتاح إجابة.'); refresh();
+    } catch (e) { setNotice(e.message); }
+  }
+
+  async function loadAnswerKey(examId) {
+    setAnswerKeyExam(examId);
+    setAnswerKeyText('');
+    setQuestionMarksText('');
+    if (!examId) return;
+    try {
+      const exam = await request(`/api/v1/exams/${examId}`);
+      setAnswerKeyText(JSON.stringify(exam.answer_key || {}, null, 2));
+      setQuestionMarksText(JSON.stringify(exam.question_marks || {}, null, 2));
+    } catch (e) { setNotice(e.message); }
+  }
+
+  async function saveAnswerKey(event) {
+    event.preventDefault();
+    let answerKey;
+    let questionMarks;
+    try {
+      answerKey = JSON.parse(answerKeyText);
+      if (!answerKey || typeof answerKey !== 'object' || Array.isArray(answerKey)) throw new Error();
+      questionMarks = JSON.parse(questionMarksText);
+      if (!questionMarks || typeof questionMarks !== 'object' || Array.isArray(questionMarks)) throw new Error();
+    } catch {
+      setNotice('أدخل مفتاح الإجابة وأوزان الأسئلة بصيغة JSON صحيحة.');
+      return;
+    }
+    try {
+      const result = await request(`/api/v1/exams/${answerKeyExam}/answer-key`, {
+        method: 'PUT',
+        body: JSON.stringify({ answer_key: answerKey, question_marks: questionMarks })
+      });
+      setAnswerKeyText(JSON.stringify(result.answer_key, null, 2));
+      setQuestionMarksText(JSON.stringify(result.question_marks, null, 2));
+      setNotice('تم حفظ الإجابات وأوزانها للمسودة.');
+    } catch (e) { setNotice(e.message); }
+  }
+
+  async function advanceExamStatus(event) {
+    event.preventDefault();
+    const exam = exams.find(item => item.id === statusExam);
+    const nextStatus = { draft: 'approved', approved: 'open', open: 'closed' }[exam?.status];
+    if (!exam || !nextStatus) return;
+    try {
+      await request(`/api/v1/exams/${exam.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus })
+      });
+      await refresh();
+      setNotice(`تم تحديث حالة الامتحان إلى ${nextStatus}.`);
+    } catch (e) { setNotice(e.message); }
+  }
+
+  async function manuallyGrade(event) {
+    event.preventDefault();
+    let answers;
+    try {
+      answers = JSON.parse(manualAnswersText);
+      if (!answers || typeof answers !== 'object' || Array.isArray(answers)) throw new Error();
+    } catch {
+      setNotice('أدخل إجابات الطالب بصيغة JSON صحيحة.');
+      return;
+    }
+    try {
+      const result = await request(`/api/v1/exams/${manualGradeExam}/manual-grades`, {
+        method: 'POST',
+        body: JSON.stringify({ student_id: manualGradeStudent, answers })
+      });
+      setManualGradeResult(result);
+      setNotice(`تم التصحيح: ${result.score} من ${result.max_score}.`);
     } catch (e) { setNotice(e.message); }
   }
 
@@ -127,9 +223,10 @@ function App() {
           <div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه أمني وتشغيلي</b><p>هذه نسخة تطوير. لا تستخدم بيانات طلاب حقيقية أو تعتمد درجات فعلية قبل استكمال تسجيل الدخول والصلاحيات والتدقيق الأمني والتحقق من محرك OMR.</p></div></div>
         </>}
         {active === 'faculties' && <section className="panel"><div className="panel-head"><div><h3>إدارة الكليات</h3><p>إضافة الكليات وعرض المسجل منها</p></div></div><form className="form-grid" onSubmit={addFaculty}><Field label="كود الكلية"><input required value={facultyCode} onChange={e=>setFacultyCode(e.target.value)} placeholder="مثال: FOS"/></Field><Field label="اسم الكلية"><input required value={facultyName} onChange={e=>setFacultyName(e.target.value)} placeholder="اسم الكلية"/></Field><button className="primary">إضافة كلية</button></form><DataTable headers={['الكود','اسم الكلية','الحالة']} rows={faculties.map(f=>[f.code,f.name_ar,f.is_active?'نشطة':'موقوفة'])}/></section>}
-        {active === 'students' && <section className="panel"><div className="panel-head"><div><h3>إدارة الطلاب</h3><p>تسجيل طالب جديد واستعراض السجلات</p></div></div><form className="form-grid" onSubmit={addStudent}><Field label="الرقم الجامعي"><input required value={studentCode} onChange={e=>setStudentCode(e.target.value)}/></Field><Field label="اسم الطالب"><input required value={studentName} onChange={e=>setStudentName(e.target.value)}/></Field><Field label="الكلية"><select required value={studentFaculty} onChange={e=>setStudentFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><button className="primary">تسجيل الطالب</button></form><DataTable headers={['الرقم الجامعي','اسم الطالب','الكلية']} rows={students.map(s=>[s.student_code,s.full_name,faculties.find(f=>f.id===s.faculty_id)?.name_ar || '—'])}/></section>}
-        {active === 'exams' && <section className="panel"><div className="panel-head"><div><h3>إدارة الامتحانات</h3><p>إنشاء امتحان جديد ومتابعة حالته</p></div></div><form className="form-grid" onSubmit={addExam}><Field label="اسم الامتحان"><input required value={examTitle} onChange={e=>setExamTitle(e.target.value)}/></Field><Field label="المقرر"><input required value={examCourse} onChange={e=>setExamCourse(e.target.value)}/></Field><Field label="الكلية"><select required value={examFaculty} onChange={e=>setExamFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><Field label="تاريخ الامتحان"><input required type="date" value={examDate} onChange={e=>setExamDate(e.target.value)}/></Field><Field label="عدد الأسئلة"><input type="number" min="1" max="500" required value={examQuestions} onChange={e=>setExamQuestions(e.target.value)}/></Field><Field label="الدرجة النهائية"><input type="number" min="1" required value={examMarks} onChange={e=>setExamMarks(e.target.value)}/></Field><button className="primary">إنشاء مسودة امتحان</button></form><ExamTable exams={exams}/></section>}
-        {['scanning','reports','settings'].includes(active) && <section className="panel empty-state"><div className="empty-icon"><Settings size={30}/></div><h3>{title}</h3><p>هذه الوحدة ضمن مراحل التطوير التالية. لن يتم تفعيل المسح أو اعتماد النتائج قبل إتمام المعايرة والاختبارات والصلاحيات.</p><span className="tag">قيد التطوير</span></section>}
+        {active === 'students' && <section className="panel"><div className="panel-head"><div><h3>إدارة الطلاب</h3><p>تسجيل طالب جديد واستيراد ملف CSV</p></div></div><form className="form-grid" onSubmit={addStudent}><Field label="الرقم الجامعي"><input required value={studentCode} onChange={e=>setStudentCode(e.target.value)}/></Field><Field label="اسم الطالب"><input required value={studentName} onChange={e=>setStudentName(e.target.value)}/></Field><Field label="الكلية"><select required value={studentFaculty} onChange={e=>setStudentFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><button className="primary">تسجيل الطالب</button></form><form className="form-grid" onSubmit={importStudents}><Field label="كلية السجلات"><select required value={studentImportFaculty} onChange={e=>setStudentImportFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><Field label="ملف CSV"><input required type="file" accept=".csv,text/csv" onChange={e=>setStudentImportFile(e.target.files?.[0] || null)}/></Field><div className="field"><span>الأعمدة المطلوبة</span><small dir="ltr">student_code,full_name,academic_year (optional)</small></div><button className="primary">استيراد الطلاب</button></form><DataTable headers={['الرقم الجامعي','اسم الطالب','الكلية']} rows={students.map(s=>[s.student_code,s.full_name,faculties.find(f=>f.id===s.faculty_id)?.name_ar || '—'])}/></section>}
+        {active === 'exams' && <section className="panel"><div className="panel-head"><div><h3>إدارة الامتحانات</h3><p>إنشاء المسودات وتجهيز المفتاح ومتابعة الحالة</p></div></div><form className="form-grid" onSubmit={addExam}><Field label="اسم الامتحان"><input required value={examTitle} onChange={e=>setExamTitle(e.target.value)}/></Field><Field label="المقرر"><input required value={examCourse} onChange={e=>setExamCourse(e.target.value)}/></Field><Field label="الكلية"><select required value={examFaculty} onChange={e=>setExamFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><Field label="تاريخ الامتحان"><input required type="date" value={examDate} onChange={e=>setExamDate(e.target.value)}/></Field><Field label="عدد الأسئلة"><input type="number" min="1" max="500" required value={examQuestions} onChange={e=>setExamQuestions(e.target.value)}/></Field><Field label="الدرجة النهائية"><input type="number" min="1" required value={examMarks} onChange={e=>setExamMarks(e.target.value)}/></Field><button className="primary">إنشاء مسودة امتحان</button></form><ExamTable exams={exams}/><form className="form-grid answer-key-form" onSubmit={saveAnswerKey}><Field label="مسودة الامتحان"><select required value={answerKeyExam} onChange={e=>loadAnswerKey(e.target.value)}><option value="">اختر مسودة</option>{exams.filter(exam=>exam.status==='draft').map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title}</option>)}</select></Field><Field label="مفتاح الإجابة (JSON: رقم السؤال ثم الإجابة)"><textarea required rows="7" dir="ltr" value={answerKeyText} onChange={e=>setAnswerKeyText(e.target.value)} placeholder={'{\n  \"1\": \"A\",\n  \"2\": \"B\"\n}'}/></Field><Field label="درجة كل سؤال (يجب أن يساوي المجموع الدرجة النهائية)"><textarea required rows="7" dir="ltr" value={questionMarksText} onChange={e=>setQuestionMarksText(e.target.value)} placeholder={'{\n  \"1\": 5,\n  \"2\": 5\n}'}/></Field><button className="primary" disabled={!answerKeyExam}>حفظ المفتاح والأوزان</button></form><form className="form-grid" onSubmit={advanceExamStatus}><Field label="تغيير حالة الامتحان"><select required value={statusExam} onChange={e=>setStatusExam(e.target.value)}><option value="">اختر الامتحان</option>{exams.filter(exam=>['draft','approved','open'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field><button className="primary" disabled={!statusExam}>تأكيد الانتقال للحالة التالية</button></form></section>}
+        {active === 'reports' && <section className="panel"><div className="panel-head"><div><h3>التصحيح اليدوي</h3><p>إدخال الإجابات بعد إغلاق الامتحان؛ الخاطئة والفارغة بصفر</p></div></div><form className="form-grid" onSubmit={manuallyGrade}><Field label="الامتحان المغلق"><select required value={manualGradeExam} onChange={e=>{setManualGradeExam(e.target.value);setManualGradeResult(null);const exam=exams.find(item=>item.id===e.target.value);setManualAnswersText(exam?JSON.stringify(Object.fromEntries(Array.from({length:exam.question_count},(_,i)=>[String(i+1),null])),null,2):'');}}><option value="">اختر الامتحان</option>{exams.filter(exam=>exam.status==='closed').map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.question_count} سؤال</option>)}</select></Field><Field label="الطالب"><select required value={manualGradeStudent} onChange={e=>setManualGradeStudent(e.target.value)}><option value="">اختر الطالب</option>{students.filter(student=>student.faculty_id===exams.find(exam=>exam.id===manualGradeExam)?.faculty_id).map(student=><option key={student.id} value={student.id}>{student.student_code} · {student.full_name}</option>)}</select></Field><Field label="إجابات الأسئلة بصيغة JSON (استخدم null للإجابة الفارغة)"><textarea required rows="8" dir="ltr" value={manualAnswersText} onChange={e=>setManualAnswersText(e.target.value)} placeholder={'{\n  \"1\": \"A\",\n  \"2\": null\n}'}/></Field><button className="primary" disabled={!manualGradeExam || !manualGradeStudent}>احتساب الدرجة</button></form>{manualGradeResult && <section className="security-note"><ShieldCheck size={20}/><div><b>النتيجة غير منشورة</b><p>الدرجة: {manualGradeResult.score} من {manualGradeResult.max_score} · الإجابات الصحيحة: {manualGradeResult.correct_count}</p></div></section>}</section>}
+        {['scanning','settings'].includes(active) && <section className="panel empty-state"><div className="empty-icon"><Settings size={30}/></div><h3>{title}</h3><p>هذه الوحدة ضمن مراحل التطوير التالية. لن يتم تفعيل المسح أو اعتماد النتائج قبل إتمام المعايرة والاختبارات والصلاحيات.</p><span className="tag">قيد التطوير</span></section>}
         <footer>جامعة بورسعيد · نظام التصحيح الإلكتروني الذكي <span>نسخة التطوير 0.1</span></footer>
       </div>
     </main>

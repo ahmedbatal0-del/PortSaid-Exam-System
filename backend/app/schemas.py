@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -28,6 +28,20 @@ class ExamCreate(BaseModel):
     total_marks: Decimal = Field(gt=0, le=10000)
     question_count: int = Field(gt=0, le=500)
     answer_key: dict[str, str] = Field(default_factory=dict)
+
+
+class AnswerKeyUpdate(BaseModel):
+    answer_key: dict[str, str] = Field(min_length=1)
+    question_marks: dict[str, Decimal] = Field(min_length=1)
+
+
+class ExamStatusUpdate(BaseModel):
+    status: Literal["approved", "open", "closed"]
+
+
+class ManualGradeCreate(BaseModel):
+    student_id: UUID
+    answers: dict[str, str | None] = Field(min_length=1)
 
 
 class ExamOut(BaseModel):

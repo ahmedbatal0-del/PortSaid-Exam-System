@@ -1,5 +1,6 @@
 import os
 import uuid
+from decimal import Decimal
 
 import psycopg
 import pytest
@@ -132,3 +133,409 @@ def test_database_health_and_login_revocation_use_postgres(test_database_url, mo
         )
 
     assert revoked.status_code == 401
+
+
+def test_student_csv_import_is_atomic_and_audited(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    prefix = f"SYN-{uuid.uuid4().hex[:8].upper()}"
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية استيراد اصطناعية"),
+        ).fetchone()[0]
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-import-password"
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, hash_password(password), "Synthetic Import Operator"),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        assert login.status_code == 200
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        imported = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(faculty_id)},
+            files={
+                "file": (
+                    "synthetic-students.csv",
+                    f"student_code,full_name,academic_year\n{prefix}-001,Student One,2026\n{prefix}-002,Student Two,\n",
+                    "text/csv",
+                )
+            },
+            headers=headers,
+        )
+        assert imported.status_code == 201
+        assert imported.json() == {"imported_count": 2}
+
+        duplicate_existing = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(faculty_id)},
+            files={
+                "file": (
+                    "synthetic-duplicates.csv",
+                    f"student_code,full_name\n{prefix}-001,Existing Student\n{prefix}-003,New Student\n",
+                    "text/csv",
+                )
+            },
+            headers=headers,
+        )
+        assert duplicate_existing.status_code == 409
+
+        duplicate_in_file = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(faculty_id)},
+            files={
+                "file": (
+                    "synthetic-repeated.csv",
+                    f"student_code,full_name\n{prefix}-004,Student A\n{prefix}-004,Student B\n",
+                    "text/csv",
+                )
+            },
+            headers=headers,
+        )
+        assert duplicate_in_file.status_code == 422
+
+    with psycopg.connect(test_database_url) as connection:
+        records = connection.execute(
+            "SELECT student_code FROM students WHERE student_code LIKE %s",
+            (f"{prefix}-%",),
+        ).fetchall()
+        audit_count = connection.execute(
+            """SELECT COUNT(*) FROM audit_logs
+               WHERE actor_id = %s AND action = 'student.imported'""",
+            (user_id,),
+        ).fetchone()[0]
+
+    assert {row[0] for row in records} == {f"{prefix}-001", f"{prefix}-002"}
+    assert audit_count == 2
+
+
+def test_student_csv_import_enforces_faculty_scope(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    student_code = f"SYN-CROSS-{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(test_database_url) as connection:
+        allowed_faculty = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية مسموحة اصطناعية"),
+        ).fetchone()[0]
+        other_faculty = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية أخرى اصطناعية"),
+        ).fetchone()[0]
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-faculty-password"
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role, faculty_id)
+               VALUES (%s, %s, %s, 'faculty_admin', %s)""",
+            (username, hash_password(password), "Synthetic Faculty Admin", allowed_faculty),
+        )
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        response = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(other_faculty)},
+            files={
+                "file": (
+                    "synthetic-cross-faculty.csv",
+                    f"student_code,full_name\n{student_code},Student\n",
+                    "text/csv",
+                )
+            },
+            headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+        )
+
+    assert response.status_code == 403
+    with psycopg.connect(test_database_url) as connection:
+        count = connection.execute(
+            "SELECT COUNT(*) FROM students WHERE student_code = %s", (student_code,)
+        ).fetchone()[0]
+    assert count == 0
+
+
+def test_student_csv_import_rejects_malformed_headers_and_unknown_faculty(
+    test_database_url, monkeypatch
+):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-header-password"
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin')""",
+            (username, hash_password(password), "Synthetic Import Operator"),
+        )
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        malformed = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(uuid.uuid4())},
+            files={"file": ("bad.csv", "student_code,wrong\nSYN-005,Student\n", "text/csv")},
+            headers=headers,
+        )
+        unknown_faculty = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(uuid.uuid4())},
+            files={
+                "file": (
+                    "unknown-faculty.csv",
+                    "student_code,full_name\nSYN-006,Student\n",
+                    "text/csv",
+                )
+            },
+            headers=headers,
+        )
+
+    assert malformed.status_code == 422
+    assert unknown_faculty.status_code == 422
+
+
+def test_answer_key_editing_is_scoped_audited_and_locked_after_sheets(
+    test_database_url, monkeypatch
+):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية امتحان اصطناعية"),
+        ).fetchone()[0]
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-exam-password"
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, hash_password(password), "Synthetic Exam Admin"),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+                   (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                    total_marks, question_count)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 10, 3)
+               RETURNING id""",
+            (faculty_id, "اختبار اصطناعي", "امتحان تجريبي"),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        exam = client.get(f"/api/v1/exams/{exam_id}", headers=headers)
+        assert exam.status_code == 200
+        assert exam.json()["answer_key"] == {}
+        assert exam.json()["question_marks"] == {}
+
+        invalid_key = client.put(
+            f"/api/v1/exams/{exam_id}/answer-key",
+            headers=headers,
+            json={
+                "answer_key": {"4": "A"},
+                "question_marks": {"1": 5, "2": 3, "3": 2},
+            },
+        )
+        assert invalid_key.status_code == 422
+
+        mismatched_total = client.put(
+            f"/api/v1/exams/{exam_id}/answer-key",
+            headers=headers,
+            json={
+                "answer_key": {"1": "B", "2": "A", "3": "D"},
+                "question_marks": {"1": 5, "2": 3, "3": 1},
+            },
+        )
+        assert mismatched_total.status_code == 422
+
+        updated_key = client.put(
+            f"/api/v1/exams/{exam_id}/answer-key",
+            headers=headers,
+            json={
+                "answer_key": {"1": "B", "2": "A", "3": "D"},
+                "question_marks": {"1": 5.25, "2": 3.25, "3": 1.5},
+            },
+        )
+        assert updated_key.status_code == 200
+        assert updated_key.json()["answer_key"] == {"1": "B", "2": "A", "3": "D"}
+        assert updated_key.json()["question_marks"] == {"1": 5.25, "2": 3.25, "3": 1.5}
+
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute(
+                "INSERT INTO answer_sheets (exam_id) VALUES (%s)", (exam_id,)
+            )
+        locked_key = client.put(
+            f"/api/v1/exams/{exam_id}/answer-key",
+            headers=headers,
+            json={
+                "answer_key": {"1": "A", "2": "A", "3": "A"},
+                "question_marks": {"1": 5, "2": 3, "3": 2},
+            },
+        )
+        assert locked_key.status_code == 409
+
+    with psycopg.connect(test_database_url) as connection:
+        audit = connection.execute(
+            """SELECT details FROM audit_logs
+               WHERE actor_id = %s AND action = 'exam.answer_key.updated'""",
+            (user_id,),
+        ).fetchone()[0]
+    assert audit == {
+        "question_count": 3,
+        "weight_count": 3,
+        "faculty_id": str(faculty_id),
+    }
+
+
+def test_manual_grading_uses_question_weights_and_requires_closed_exam(
+    test_database_url, monkeypatch
+):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية تصحيح اصطناعية"),
+        ).fetchone()[0]
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"SYN-{uuid.uuid4().hex[:12]}", "طالب اصطناعي", faculty_id),
+        ).fetchone()[0]
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-grade-password"
+        reviewer_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, hash_password(password), "Synthetic Grader"),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+                   (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                    total_marks, question_count)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 10, 3)
+               RETURNING id""",
+            (faculty_id, "مقرر اصطناعي", "امتحان تصحيح تجريبي"),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        premature_approval = client.patch(
+            f"/api/v1/exams/{exam_id}/status",
+            headers=headers,
+            json={"status": "approved"},
+        )
+        assert premature_approval.status_code == 409
+
+        payload = {
+            "answer_key": {"1": "B", "2": "A", "3": "D"},
+            "question_marks": {"1": 5.25, "2": 3.25, "3": 1.5},
+        }
+        saved_key = client.put(
+            f"/api/v1/exams/{exam_id}/answer-key",
+            headers=headers,
+            json=payload,
+        )
+        assert saved_key.status_code == 200
+
+        grade_payload = {
+            "student_id": str(student_id),
+            "answers": {"1": "b", "2": "C", "3": None},
+        }
+        premature_grade = client.post(
+            f"/api/v1/exams/{exam_id}/manual-grades",
+            headers=headers,
+            json=grade_payload,
+        )
+        assert premature_grade.status_code == 409
+
+        skipped_status = client.patch(
+            f"/api/v1/exams/{exam_id}/status",
+            headers=headers,
+            json={"status": "closed"},
+        )
+        assert skipped_status.status_code == 409
+        for status_value in ("approved", "open", "closed"):
+            transition = client.patch(
+                f"/api/v1/exams/{exam_id}/status",
+                headers=headers,
+                json={"status": status_value},
+            )
+            assert transition.status_code == 200
+
+        incomplete = client.post(
+            f"/api/v1/exams/{exam_id}/manual-grades",
+            headers=headers,
+            json={"student_id": str(student_id), "answers": {"1": "B"}},
+        )
+        assert incomplete.status_code == 422
+
+        graded = client.post(
+            f"/api/v1/exams/{exam_id}/manual-grades",
+            headers=headers,
+            json=grade_payload,
+        )
+        assert graded.status_code == 201
+        assert graded.json()["score"] == 5.25
+        assert graded.json()["max_score"] == 10
+        assert graded.json()["correct_count"] == 1
+        assert graded.json()["grading_version"] == "weighted-v1"
+
+        duplicate = client.post(
+            f"/api/v1/exams/{exam_id}/manual-grades",
+            headers=headers,
+            json=grade_payload,
+        )
+        assert duplicate.status_code == 409
+
+    with psycopg.connect(test_database_url) as connection:
+        result = connection.execute(
+            """SELECT score, max_score, verified_by, published_at
+               FROM exam_results WHERE exam_id = %s AND student_id = %s""",
+            (exam_id, student_id),
+        ).fetchone()
+        reviewed = connection.execute(
+            """SELECT question_number, reviewed_answer, reviewed_by
+               FROM scanned_answers
+               WHERE answer_sheet_id = %s ORDER BY question_number""",
+            (graded.json()["answer_sheet_id"],),
+        ).fetchall()
+        audit = connection.execute(
+            """SELECT details FROM audit_logs
+               WHERE actor_id = %s AND action = 'exam_result.manually_graded'""",
+            (reviewer_id,),
+        ).fetchone()[0]
+
+    assert result[0] == Decimal("5.25")
+    assert result[1] == Decimal("10.00")
+    assert result[2] == reviewer_id
+    assert result[3] is None
+    assert [(row[0], row[1], row[2]) for row in reviewed] == [
+        (1, "B", reviewer_id),
+        (2, "C", reviewer_id),
+        (3, None, reviewer_id),
+    ]
+    assert audit["score"] == "5.25"
+    assert "answers" not in audit
