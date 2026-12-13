@@ -1,4 +1,11 @@
+import csv
+import io
+from uuid import UUID
+
+import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import File, Form, UploadFile
+from pydantic import ValidationError
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from .config import settings
@@ -6,6 +13,8 @@ from .schemas import FacultyCreate, StudentCreate, ExamCreate
 from .auth import get_current_user, require_roles, enforce_faculty_scope
 
 router = APIRouter(prefix="/api/v1", tags=["Academic operations"], dependencies=[Depends(get_current_user)])
+MAX_STUDENT_IMPORT_BYTES = 5 * 1024 * 1024
+MAX_STUDENT_IMPORT_ROWS = 5000
 
 
 def connect():
@@ -104,6 +113,137 @@ def list_students(
             return cur.fetchall()
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
+@router.post("/students/import", status_code=201)
+async def import_students(
+    faculty_id: str = Form(...),
+    file: UploadFile = File(...),
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin")),
+):
+    try:
+        selected_faculty = UUID(faculty_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid faculty_id") from exc
+    enforce_faculty_scope(user, selected_faculty)
+
+    content = await file.read(MAX_STUDENT_IMPORT_BYTES + 1)
+    await file.close()
+    if len(content) > MAX_STUDENT_IMPORT_BYTES:
+        raise HTTPException(status_code=413, detail="CSV file exceeds the 5 MB limit")
+    try:
+        text = content.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text), strict=True)
+        headers = [header.strip() if header else "" for header in (reader.fieldnames or [])]
+        if (
+            not {"student_code", "full_name"}.issubset(headers)
+            or len(headers) != len(set(headers))
+            or set(headers) - {"student_code", "full_name", "academic_year"}
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="CSV headers must be student_code, full_name, and optional academic_year",
+            )
+        reader.fieldnames = headers
+
+        students = []
+        seen_codes = set()
+        for line_number, row in enumerate(reader, start=2):
+            if line_number > MAX_STUDENT_IMPORT_ROWS + 1:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"CSV file exceeds the {MAX_STUDENT_IMPORT_ROWS}-row limit",
+                )
+            if None in row:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"CSV line {line_number} has more columns than the header",
+                )
+            try:
+                student = StudentCreate(
+                    student_code=(row.get("student_code") or "").strip(),
+                    full_name=(row.get("full_name") or "").strip(),
+                    faculty_id=selected_faculty,
+                    academic_year=(row.get("academic_year") or "").strip() or None,
+                )
+            except ValidationError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"CSV line {line_number} contains invalid student fields",
+                ) from exc
+            if student.student_code in seen_codes:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"CSV line {line_number} repeats a student_code",
+                )
+            seen_codes.add(student.student_code)
+            students.append(student)
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="CSV file must use UTF-8 encoding") from exc
+    except csv.Error as exc:
+        raise HTTPException(status_code=422, detail="CSV file is malformed") from exc
+
+    if not students:
+        raise HTTPException(status_code=422, detail="CSV file contains no student records")
+
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT id FROM faculties WHERE id = %s", (selected_faculty,))
+            if not cur.fetchone():
+                raise HTTPException(status_code=422, detail="Unknown faculty")
+            student_codes = [student.student_code for student in students]
+            cur.execute(
+                "SELECT student_code FROM students WHERE student_code = ANY(%s)",
+                (student_codes,),
+            )
+            duplicates = [row["student_code"] for row in cur.fetchall()]
+            if duplicates:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Import contains {len(duplicates)} student code(s) already in the system",
+                )
+
+            for student in students:
+                cur.execute(
+                    """INSERT INTO students (student_code, full_name, faculty_id, academic_year)
+                       VALUES (%s, %s, %s, %s)
+                       RETURNING id""",
+                    (
+                        student.student_code,
+                        student.full_name,
+                        student.faculty_id,
+                        student.academic_year,
+                    ),
+                )
+                student_id = cur.fetchone()["id"]
+                cur.execute(
+                    """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                       VALUES (%s, %s, %s, %s, %s)""",
+                    (
+                        user["id"],
+                        "student.imported",
+                        "student",
+                        student_id,
+                        Jsonb(
+                            {
+                                "student_code": student.student_code,
+                                "faculty_id": str(selected_faculty),
+                            }
+                        ),
+                    ),
+                )
+        return {"imported_count": len(students)}
+    except HTTPException:
+        raise
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Import conflicts with a student record created concurrently",
+        ) from exc
+    except psycopg.errors.ForeignKeyViolation as exc:
+        raise HTTPException(status_code=422, detail="Unknown faculty") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not import students") from exc
 
 
 @router.post("/exams", status_code=201)

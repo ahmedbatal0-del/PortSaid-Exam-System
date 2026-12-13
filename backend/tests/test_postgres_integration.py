@@ -132,3 +132,175 @@ def test_database_health_and_login_revocation_use_postgres(test_database_url, mo
         )
 
     assert revoked.status_code == 401
+
+
+def test_student_csv_import_is_atomic_and_audited(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    prefix = f"SYN-{uuid.uuid4().hex[:8].upper()}"
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية استيراد اصطناعية"),
+        ).fetchone()[0]
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-import-password"
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, hash_password(password), "Synthetic Import Operator"),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        assert login.status_code == 200
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        imported = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(faculty_id)},
+            files={
+                "file": (
+                    "synthetic-students.csv",
+                    f"student_code,full_name,academic_year\n{prefix}-001,Student One,2026\n{prefix}-002,Student Two,\n",
+                    "text/csv",
+                )
+            },
+            headers=headers,
+        )
+        assert imported.status_code == 201
+        assert imported.json() == {"imported_count": 2}
+
+        duplicate_existing = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(faculty_id)},
+            files={
+                "file": (
+                    "synthetic-duplicates.csv",
+                    f"student_code,full_name\n{prefix}-001,Existing Student\n{prefix}-003,New Student\n",
+                    "text/csv",
+                )
+            },
+            headers=headers,
+        )
+        assert duplicate_existing.status_code == 409
+
+        duplicate_in_file = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(faculty_id)},
+            files={
+                "file": (
+                    "synthetic-repeated.csv",
+                    f"student_code,full_name\n{prefix}-004,Student A\n{prefix}-004,Student B\n",
+                    "text/csv",
+                )
+            },
+            headers=headers,
+        )
+        assert duplicate_in_file.status_code == 422
+
+    with psycopg.connect(test_database_url) as connection:
+        records = connection.execute(
+            "SELECT student_code FROM students WHERE student_code LIKE %s",
+            (f"{prefix}-%",),
+        ).fetchall()
+        audit_count = connection.execute(
+            """SELECT COUNT(*) FROM audit_logs
+               WHERE actor_id = %s AND action = 'student.imported'""",
+            (user_id,),
+        ).fetchone()[0]
+
+    assert {row[0] for row in records} == {f"{prefix}-001", f"{prefix}-002"}
+    assert audit_count == 2
+
+
+def test_student_csv_import_enforces_faculty_scope(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    student_code = f"SYN-CROSS-{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(test_database_url) as connection:
+        allowed_faculty = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية مسموحة اصطناعية"),
+        ).fetchone()[0]
+        other_faculty = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية أخرى اصطناعية"),
+        ).fetchone()[0]
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-faculty-password"
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role, faculty_id)
+               VALUES (%s, %s, %s, 'faculty_admin', %s)""",
+            (username, hash_password(password), "Synthetic Faculty Admin", allowed_faculty),
+        )
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        response = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(other_faculty)},
+            files={
+                "file": (
+                    "synthetic-cross-faculty.csv",
+                    f"student_code,full_name\n{student_code},Student\n",
+                    "text/csv",
+                )
+            },
+            headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+        )
+
+    assert response.status_code == 403
+    with psycopg.connect(test_database_url) as connection:
+        count = connection.execute(
+            "SELECT COUNT(*) FROM students WHERE student_code = %s", (student_code,)
+        ).fetchone()[0]
+    assert count == 0
+
+
+def test_student_csv_import_rejects_malformed_headers_and_unknown_faculty(
+    test_database_url, monkeypatch
+):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-header-password"
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin')""",
+            (username, hash_password(password), "Synthetic Import Operator"),
+        )
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        malformed = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(uuid.uuid4())},
+            files={"file": ("bad.csv", "student_code,wrong\nSYN-005,Student\n", "text/csv")},
+            headers=headers,
+        )
+        unknown_faculty = client.post(
+            "/api/v1/students/import",
+            data={"faculty_id": str(uuid.uuid4())},
+            files={
+                "file": (
+                    "unknown-faculty.csv",
+                    "student_code,full_name\nSYN-006,Student\n",
+                    "text/csv",
+                )
+            },
+            headers=headers,
+        )
+
+    assert malformed.status_code == 422
+    assert unknown_faculty.status_code == 422
