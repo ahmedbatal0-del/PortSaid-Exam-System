@@ -8,6 +8,23 @@ on:
 jobs:
   python:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: exam_system_test
+          POSTGRES_USER: exam_user
+          POSTGRES_PASSWORD: test_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U exam_user -d exam_system_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://exam_user:test_only_password@localhost:5432/exam_system_test
+      TEST_DATABASE_URL: postgresql://exam_user:test_only_password@localhost:5432/exam_system_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

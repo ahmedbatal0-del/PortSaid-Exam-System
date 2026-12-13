@@ -33,6 +33,12 @@
 ## اختبار محرك OMR
 راجع `docs/OMR_TEST_RUNNER_AR.md` لتنسيق ملفات الإجابات والتنبؤات وتشغيل أداة التقييم في `tools/omr/evaluate.py`. هذه الأداة تقيس مخرجات المحرك ولا تقوم بقراءة الصور بنفسها.
 لتشغيل اختبارات Backend وOMR محليًا: `python -m pip install -r backend/requirements-dev.txt` ثم `python -m pytest backend/tests` و`python -m unittest discover -s tools/omr -p "test_*.py"`.
+
+## PostgreSQL والترحيلات
+- يطبق API ترحيلات قاعدة البيانات تلقائيًا قبل بدء الخدمة في Docker.
+- المخطط الأساسي هو `database/schema.sql`، والترحيلات اللاحقة مرقمة في `database/migrations/`. لا تعدّل ترحيلًا سبق تطبيقه؛ يتحقق المشغل من بصمة SHA-256 ويوقف التشغيل عند اختلافها.
+- لتشغيل المشغل يدويًا على قاعدة تطوير: `DATABASE_URL=postgresql://... python -m backend.app.migrations`.
+- اختبارات PostgreSQL تتطلب قاعدة اختبار اصطناعية ينتهي اسمها بـ `_test` عبر `TEST_DATABASE_URL`؛ لا توجهها إلى قاعدة الجامعة أو بيانات حقيقية.
 ## محرك قراءة أوراق الإجابة OMR
 - المحرك الأولي المعتمد على مناطق الفقاعات: `tools/omr/engine.py`.
 - شرح التشغيل والقيود: `docs/OMR_ENGINE_AR.md`.
