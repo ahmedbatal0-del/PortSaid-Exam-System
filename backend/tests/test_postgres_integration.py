@@ -589,6 +589,19 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
                VALUES (%s, %s, %s, 'super_admin')""",
             (username, hash_password(password), "Synthetic Intake Operator"),
         )
+        scoped_username = f"synthetic-scope-{uuid.uuid4().hex}"
+        scoped_password = "synthetic-scoped-intake-password"
+        connection.execute(
+            """INSERT INTO users
+                   (username, password_hash, full_name, role, faculty_id)
+               VALUES (%s, %s, %s, 'faculty_admin', %s)""",
+            (
+                scoped_username,
+                hash_password(scoped_password),
+                "Synthetic Scoped Operator",
+                other_faculty_id,
+            ),
+        )
         exam_id = connection.execute(
             """INSERT INTO exams
                    (faculty_id, course_name, exam_title, exam_date, duration_minutes,
@@ -612,6 +625,20 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
             data={"username": username, "password": password},
         )
         headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        scoped_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": scoped_username, "password": scoped_password},
+        )
+        scoped_headers = {
+            "Authorization": f"Bearer {scoped_login.json()['access_token']}"
+        }
+
+        forbidden_issue = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=scoped_headers,
+            json={"student_id": str(student_id)},
+        )
+        assert forbidden_issue.status_code == 403
 
         wrong_faculty_student = client.post(
             f"/api/v1/exams/{exam_id}/answer-sheet-identities",
@@ -645,6 +672,42 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
             files={"file": ("scan.png", invalid_image, "image/png")},
         )
         assert invalid_file.status_code == 415
+        no_qr = Image.new("RGB", (256, 256), "white")
+        no_qr_buffer = io.BytesIO()
+        no_qr.save(no_qr_buffer, format="PNG")
+        no_qr_response = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("no-qr.png", no_qr_buffer.getvalue(), "image/png")},
+        )
+        assert no_qr_response.status_code == 422
+        oversized_dimensions = Image.new("L", (4473, 4473), 255)
+        oversized_buffer = io.BytesIO()
+        oversized_dimensions.save(oversized_buffer, format="PNG")
+        oversized_image = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={
+                "file": (
+                    "oversized.png",
+                    oversized_buffer.getvalue(),
+                    "image/png",
+                )
+            },
+        )
+        assert oversized_image.status_code == 413
+        too_large = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={
+                "file": (
+                    "large.png",
+                    b"x" * (10 * 1024 * 1024 + 1),
+                    "image/png",
+                )
+            },
+        )
+        assert too_large.status_code == 413
 
         stale_qr = base64.b64decode(issued.json()["qr_code_png_base64"])
         wrong_exam = client.post(
@@ -669,6 +732,14 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
         scan_buffer = io.BytesIO()
         paper.save(scan_buffer, format="PNG")
         scan = scan_buffer.getvalue()
+        forbidden_upload = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=scoped_headers,
+            files={"file": ("scan.png", scan, "image/png")},
+        )
+        assert forbidden_upload.status_code == 403
+        assert list(tmp_path.rglob("*")) == []
+
         upload = client.post(
             f"/api/v1/exams/{exam_id}/answer-sheets/intake",
             headers=headers,
