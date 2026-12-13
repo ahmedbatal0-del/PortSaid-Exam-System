@@ -342,21 +342,39 @@ def test_answer_key_editing_is_scoped_audited_and_locked_after_sheets(
         exam = client.get(f"/api/v1/exams/{exam_id}", headers=headers)
         assert exam.status_code == 200
         assert exam.json()["answer_key"] == {}
+        assert exam.json()["question_marks"] == {}
 
         invalid_key = client.put(
             f"/api/v1/exams/{exam_id}/answer-key",
             headers=headers,
-            json={"answer_key": {"4": "A"}},
+            json={
+                "answer_key": {"4": "A"},
+                "question_marks": {"1": 5, "2": 3, "3": 2},
+            },
         )
         assert invalid_key.status_code == 422
+
+        mismatched_total = client.put(
+            f"/api/v1/exams/{exam_id}/answer-key",
+            headers=headers,
+            json={
+                "answer_key": {"1": "B", "2": "A", "3": "D"},
+                "question_marks": {"1": 5, "2": 3, "3": 1},
+            },
+        )
+        assert mismatched_total.status_code == 422
 
         updated_key = client.put(
             f"/api/v1/exams/{exam_id}/answer-key",
             headers=headers,
-            json={"answer_key": {"1": "B", "3": "D"}},
+            json={
+                "answer_key": {"1": "B", "2": "A", "3": "D"},
+                "question_marks": {"1": 5.25, "2": 3.25, "3": 1.5},
+            },
         )
         assert updated_key.status_code == 200
-        assert updated_key.json()["answer_key"] == {"1": "B", "3": "D"}
+        assert updated_key.json()["answer_key"] == {"1": "B", "2": "A", "3": "D"}
+        assert updated_key.json()["question_marks"] == {"1": 5.25, "2": 3.25, "3": 1.5}
 
         with psycopg.connect(test_database_url) as connection:
             connection.execute(
@@ -365,7 +383,10 @@ def test_answer_key_editing_is_scoped_audited_and_locked_after_sheets(
         locked_key = client.put(
             f"/api/v1/exams/{exam_id}/answer-key",
             headers=headers,
-            json={"answer_key": {"1": "A"}},
+            json={
+                "answer_key": {"1": "A", "2": "A", "3": "A"},
+                "question_marks": {"1": 5, "2": 3, "3": 2},
+            },
         )
         assert locked_key.status_code == 409
 
@@ -375,4 +396,8 @@ def test_answer_key_editing_is_scoped_audited_and_locked_after_sheets(
                WHERE actor_id = %s AND action = 'exam.answer_key.updated'""",
             (user_id,),
         ).fetchone()[0]
-    assert audit == {"question_count": 2, "faculty_id": str(faculty_id)}
+    assert audit == {
+        "question_count": 3,
+        "weight_count": 3,
+        "faculty_id": str(faculty_id),
+    }

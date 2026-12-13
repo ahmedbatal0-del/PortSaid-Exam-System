@@ -32,6 +32,7 @@ class ExamCreate(BaseModel):
 
 class AnswerKeyUpdate(BaseModel):
     answer_key: dict[str, str] = Field(min_length=1)
+    question_marks: dict[str, Decimal] = Field(min_length=1)
 
 
 class ExamOut(BaseModel):

@@ -1,5 +1,6 @@
 import csv
 import io
+from decimal import Decimal
 from uuid import UUID
 
 import psycopg
@@ -29,6 +30,33 @@ def validate_answer_key(answer_key: dict[str, str], question_count: int) -> None
         raise HTTPException(
             status_code=422,
             detail="Answer key must contain non-empty answers for valid question numbers",
+        )
+
+
+def validate_question_marks(
+    answer_key: dict[str, str],
+    question_marks: dict[str, Decimal],
+    question_count: int,
+    total_marks: Decimal,
+) -> None:
+    expected_questions = {str(number) for number in range(1, question_count + 1)}
+    if set(answer_key) != expected_questions or set(question_marks) != expected_questions:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide an answer and a mark for every question",
+        )
+    if any(
+        not mark.is_finite() or mark <= 0 or mark.as_tuple().exponent < -2
+        for mark in question_marks.values()
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Question marks must be positive values with at most two decimal places",
+        )
+    if sum(question_marks.values(), Decimal("0")) != total_marks:
+        raise HTTPException(
+            status_code=422,
+            detail="Question marks must sum to the exam total_marks",
         )
 
 
@@ -333,7 +361,12 @@ def get_exam(
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """SELECT id, faculty_id, course_code, course_name, exam_title, exam_date,
-                          duration_minutes, total_marks, question_count, answer_key, status, created_at
+                          duration_minutes, total_marks, question_count, answer_key, status, created_at,
+                          COALESCE(
+                              (SELECT jsonb_object_agg(question_number::text, marks)
+                               FROM exam_question_marks WHERE exam_id = exams.id),
+                              '{}'::jsonb
+                          ) AS question_marks
                    FROM exams WHERE id = %s""",
                 (exam_id,),
             )
@@ -357,7 +390,7 @@ def update_exam_answer_key(
     try:
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
-                """SELECT id, faculty_id, question_count, status
+                """SELECT id, faculty_id, question_count, total_marks, status
                    FROM exams WHERE id = %s FOR UPDATE""",
                 (exam_id,),
             )
@@ -380,11 +413,26 @@ def update_exam_answer_key(
                     detail="Answer keys cannot be changed after answer sheets are received",
                 )
             validate_answer_key(payload.answer_key, exam["question_count"])
+            validate_question_marks(
+                payload.answer_key,
+                payload.question_marks,
+                exam["question_count"],
+                exam["total_marks"],
+            )
             cur.execute(
                 "UPDATE exams SET answer_key = %s WHERE id = %s RETURNING answer_key",
                 (Jsonb(payload.answer_key), exam_id),
             )
             answer_key = cur.fetchone()["answer_key"]
+            cur.execute("DELETE FROM exam_question_marks WHERE exam_id = %s", (exam_id,))
+            cur.executemany(
+                """INSERT INTO exam_question_marks (exam_id, question_number, marks)
+                   VALUES (%s, %s, %s)""",
+                [
+                    (exam_id, int(question_number), marks)
+                    for question_number, marks in payload.question_marks.items()
+                ],
+            )
             cur.execute(
                 """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
                    VALUES (%s, %s, %s, %s, %s)""",
@@ -396,12 +444,21 @@ def update_exam_answer_key(
                     Jsonb(
                         {
                             "question_count": len(answer_key),
+                            "weight_count": len(payload.question_marks),
                             "faculty_id": str(exam["faculty_id"]),
                         }
                     ),
                 ),
             )
-            return {"exam_id": exam_id, "answer_key": answer_key}
+            question_marks = {
+                question_number: marks
+                for question_number, marks in payload.question_marks.items()
+            }
+            return {
+                "exam_id": exam_id,
+                "answer_key": answer_key,
+                "question_marks": question_marks,
+            }
     except HTTPException:
         raise
     except Exception as exc:
