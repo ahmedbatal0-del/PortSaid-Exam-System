@@ -93,6 +93,10 @@ class ScannerQualityBenchmarkTests(unittest.TestCase):
             self.assertEqual(report["template_scopes"], [
                 {"template_id": "PSU-OMR-A4", "template_version": "1"}
             ])
+            self.assertEqual(
+                report["manifest_strata_by_scanner_and_split"]
+                ["SCN-02 | Scanner-Y | TEST"]["dpi"]["300"], 1
+            )
             self.assertTrue((root / "out" / "scanner_quality_benchmark.json").exists())
             self.assertTrue((root / "out" / "scanner_quality_benchmark.csv").exists())
             split_csv = root / "out" / "scanner_split_benchmark.csv"
