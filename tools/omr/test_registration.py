@@ -14,7 +14,7 @@ class RegistrationTests(unittest.TestCase):
                 {"id": "br", "roi": [0.935, 0.935, 0.025, 0.025]},
                 {"id": "bl", "roi": [0.04, 0.935, 0.025, 0.025]},
             ],
-            "identity": {"qr_roi": [0.72, 0.08, 0.12, 0.12]},
+            "identity": {"qr_roi": [0.725, 0.08, 0.12, 0.12]},
         }
 
     def _page(self):
@@ -23,15 +23,15 @@ class RegistrationTests(unittest.TestCase):
             x, y, w, h = marker["roi"]
             cv2.rectangle(image, (int(x * 640), int(y * 900)),
                           (int((x + w) * 640), int((y + h) * 900)), 0, -1)
-        cv2.rectangle(image, (465, 110), (530, 175), 0, -1)
-        cv2.rectangle(image, (475, 120), (520, 165), 255, -1)
-        cv2.rectangle(image, (485, 130), (495, 140), 0, -1)
+        cv2.rectangle(image, (465, 94), (530, 158), 0, -1)
+        cv2.rectangle(image, (475, 104), (520, 148), 255, -1)
+        cv2.rectangle(image, (485, 114), (495, 124), 0, -1)
         return image
 
     def _detector(self):
         detector = Mock()
         detector.detect.return_value = (
-            True, np.array([[[465, 110], [530, 110], [530, 175], [465, 175]]], dtype=np.float32)
+            True, np.array([[[465, 94], [530, 94], [530, 158], [465, 158]]], dtype=np.float32)
         )
         return detector
 
