@@ -234,6 +234,27 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         related_questions = [q for q in question_rows if q["sheet_id"] in sheet_ids]
         report["by_scanner_and_split"][f"{code} | {model} | {split}"] = summarize(items, related_questions)
 
+    # Preserve the full manifest denominator, including sheets with missing scanner metrics.
+    manifest_split_counts = defaultdict(int)
+    for meta in manifest_rows:
+        manifest_split_counts[(meta["scanner_code"], meta["scanner_model"], meta["split"])] += 1
+    for (code, model, split), manifest_count in sorted(manifest_split_counts.items()):
+        label = f"{code} | {model} | {split}"
+        metrics = report["by_scanner_and_split"].get(label)
+        if metrics is None:
+            metrics = {}
+            report["by_scanner_and_split"][label] = metrics
+        metrics["manifest_sheet_count"] = manifest_count
+        metrics["metrics_sheet_count"] = sum(
+            1 for sheet_id in metric_by_sheet
+            if manifest[sheet_id]["scanner_code"] == code
+            and manifest[sheet_id]["scanner_model"] == model
+            and manifest[sheet_id]["split"] == split
+        )
+        metrics["missing_metrics_sheet_count"] = (
+            manifest_count - metrics["metrics_sheet_count"]
+        )
+
     for key, items in sorted(by_condition.items()):
         label = json.dumps(list(key), ensure_ascii=False)
         sheet_ids = {r["sheet_id"] for r in items}
