@@ -16,6 +16,8 @@ class SyntheticFixtureTests(unittest.TestCase):
                              second["datasets"]["SYNTHETIC"]["question_exact_match_rate"])
             self.assertIn("not a field validation", first["warning"])
             self.assertEqual(len(first["fixture_cases"]), 6)
+            self.assertEqual(len(first["question_results"]), 6)
+            self.assertTrue(all("predicted_marked_options" in row for row in first["question_results"]))
 
     def test_faint_mark_is_not_misrepresented_as_success(self):
         with tempfile.TemporaryDirectory() as temp:
