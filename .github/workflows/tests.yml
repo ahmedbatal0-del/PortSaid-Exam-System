@@ -59,6 +59,11 @@ jobs:
         run: |
           python -m tools.omr.paper_artifact_stress \
             --out reports/omr/synthetic-mixed/paper-artifact-stress
+      - name: Generate raw versus CLAHE stress comparison report
+        run: |
+          python -m tools.omr.stress_comparison_report \
+            --input reports/omr/synthetic-mixed/paper-artifact-stress/paper_artifact_stress.csv \
+            --output reports/omr/synthetic-mixed/stress-comparison
       - name: Upload synthetic OMR validation and diagnostics
         uses: actions/upload-artifact@v4
         with:
