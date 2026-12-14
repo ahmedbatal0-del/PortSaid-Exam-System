@@ -9,6 +9,8 @@ internal static class StaThreadRunner
     public static Task<T> RunAsync<T>(Func<T> operation, string threadName = "PortSaid WIA acquisition")
     {
         ArgumentNullException.ThrowIfNull(operation);
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("WIA STA acquisition is supported only on Windows.");
         var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
