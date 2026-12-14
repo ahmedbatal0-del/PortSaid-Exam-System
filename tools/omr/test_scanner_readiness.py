@@ -21,12 +21,20 @@ class ScannerReadinessTests(unittest.TestCase):
                 "min_test_sheets": 20,
                 "min_scored_questions": 400,
                 "max_silent_misreads": 0,
+                "min_sheets_per_stratum": 1,
+                "required_strata": {"dpi": ["300"], "color_mode": ["grayscale"]},
                 "min_registration_success_rate": 0.99,
                 "max_review_or_nonanswer_rate": 0.10,
             }],
         }
         self.benchmark = {
             "template_scopes": [{"template_id": "PSU-OMR-A4", "template_version": "1"}],
+            "manifest_strata_by_scanner_and_split": {
+                "SCN-01 | Scanner-X | TEST": {
+                    "dpi": {"300": 25},
+                    "color_mode": {"grayscale": 25},
+                }
+            },
             "by_scanner_and_split": {
                 "SCN-01 | Scanner-X | TEST": {
                     "sheet_count": 25,
@@ -54,6 +62,13 @@ class ScannerReadinessTests(unittest.TestCase):
         result = evaluate_readiness(self.benchmark, None)
         self.assertEqual(result["overall_status"], "NOT_ASSESSED")
         self.assertEqual(result["authorization"], "NOT_GRANTED")
+
+    def test_missing_required_stratum_returns_insufficient_evidence(self):
+        self.benchmark["manifest_strata_by_scanner_and_split"][
+            "SCN-01 | Scanner-X | TEST"
+        ]["color_mode"] = {}
+        result = evaluate_readiness(self.benchmark, self.policy)
+        self.assertEqual(result["overall_status"], "INSUFFICIENT_EVIDENCE")
 
     def test_sample_below_minimum_returns_insufficient_evidence(self):
         metrics = self.benchmark["by_scanner_and_split"]["SCN-01 | Scanner-X | TEST"]
