@@ -49,14 +49,14 @@ def parse_grid(value: str, kind: str) -> tuple:
         raise ValueError(f"Invalid {kind} grid: {value}") from exc
     if not numbers:
         raise ValueError(f"{kind} grid cannot be empty")
+    if len(set(numbers)) != len(numbers):
+        raise ValueError(f"{kind} grid contains duplicate values")
     if kind == "dark-threshold":
         if any(not number.is_integer() or not 0 <= number <= 255 for number in numbers):
             raise ValueError("dark-threshold values must be integers from 0 to 255")
         return tuple(int(number) for number in numbers)
     if any(not 0 <= number <= 1 for number in numbers):
         raise ValueError(f"{kind} values must be between 0 and 1")
-    if len(set(numbers)) != len(numbers):
-        raise ValueError(f"{kind} grid contains duplicate values")
     return numbers
 
 
@@ -70,6 +70,9 @@ def load_references(path: Path, calibration_sheets: set[str]) -> dict:
         if row["dataset_type"].upper() != "FIELD":
             raise ValueError("Calibration accepts FIELD reference rows only; SYNTHETIC is prohibited")
         sheet = row["sheet_id"]
+        declared_split = row.get("split", "").upper()
+        if declared_split and declared_split != "CALIBRATION":
+            raise ValueError(f"Reference split must be CALIBRATION, not {declared_split}, for {sheet}")
         if sheet not in calibration_sheets:
             raise ValueError(f"Reference sheet is not in the CALIBRATION split: {sheet}")
         status = row["reference_status"].upper()
