@@ -51,6 +51,7 @@ internal static class WiaAdfBatchAcquisition
             deviceObject = selectDialog.ShowSelectDevice(WiaScannerDeviceType, true, false);
             if (deviceObject is null)
                 return null;
+            cancellationToken.ThrowIfCancellationRequested();
 
             dynamic device = deviceObject;
             itemsObject = device.Items;
@@ -120,6 +121,7 @@ internal static class WiaAdfBatchAcquisition
             if (transfer is null)
                 throw new InvalidOperationException("تعذر الحصول على IWiaTransfer من عنصر ADF.");
 
+            cancellationToken.ThrowIfCancellationRequested();
             callback = new WiaTransferCallback(destinationDirectory, expectedPages, transfer, cancellationToken);
             var transferHresult = transfer.Download(0, callback);
             if (transferHresult == 1 || cancellationToken.IsCancellationRequested)
