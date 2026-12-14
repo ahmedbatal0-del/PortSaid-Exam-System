@@ -1440,6 +1440,76 @@ def get_answer_sheet_scan(
     )
 
 
+
+@router.get("/answer-sheets/{sheet_id}/registered-scan")
+def get_registered_answer_sheet_scan(
+    sheet_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    """Return an ephemeral, perspective-corrected preview; never persist it."""
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT s.status, s.image_storage_key, s.image_sha256, s.template_id,
+                          e.faculty_id, e.answer_sheet_template_id, e.status AS exam_status,
+                          t.id AS approved_template_id, t.status AS template_status,
+                          t.reference_dpi, t.page_width_mm, t.page_height_mm,
+                          t.layout, t.layout_sha256
+                   FROM answer_sheets s
+                   JOIN exams e ON e.id=s.exam_id
+                   JOIN answer_sheet_templates t ON t.id=s.template_id
+                   WHERE s.id=%s""",
+                (sheet_id,),
+            )
+            record = cur.fetchone()
+            if not record:
+                raise HTTPException(status_code=404, detail="Answer sheet or template not found")
+            enforce_faculty_scope(user, record["faculty_id"])
+            if record["status"] != "received" or not record["image_storage_key"]:
+                raise HTTPException(status_code=409, detail="Only received scans can be previewed")
+            if record["exam_status"] not in ("open", "closed"):
+                raise HTTPException(status_code=409, detail="Exam is not eligible for OMR preview")
+            if (record["template_status"] != "approved"
+                or record["template_id"] != record["approved_template_id"]
+                or record["answer_sheet_template_id"] != record["template_id"]):
+                raise HTTPException(status_code=409, detail="Approved template binding mismatch")
+            canonical = json.dumps(record["layout"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            layout_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(layout_hash, record["layout_sha256"].strip()):
+                raise HTTPException(status_code=409, detail="Template layout integrity check failed")
+            validate_template_layout(record["layout"], record["page_width_mm"], record["page_height_mm"])
+            storage_root = Path(settings.answer_sheet_storage_dir).resolve()
+            image_path = (storage_root / record["image_storage_key"]).resolve()
+            if storage_root not in image_path.parents or not image_path.is_file():
+                raise HTTPException(status_code=404, detail="Stored scan is unavailable")
+            image_digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
+            if not record["image_sha256"] or not hmac.compare_digest(image_digest, record["image_sha256"].strip()):
+                raise HTTPException(status_code=409, detail="Stored scan integrity check failed")
+            layout = record["layout"]
+            dpi = int(record["reference_dpi"])
+        with tempfile.TemporaryDirectory(prefix="omr-registered-preview-") as temp_dir:
+            registered_path = Path(temp_dir) / "registered.png"
+            analyze_image(
+                image_path, layout, str(sheet_id), register_page=True,
+                dpi=dpi, registered_out=registered_path,
+            )
+            if not registered_path.is_file():
+                raise HTTPException(status_code=422, detail="Page registration failed; visual ROI overlay is unavailable")
+            content = registered_path.read_bytes()
+        return Response(
+            content=content,
+            media_type="image/png",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+    except HTTPException:
+        raise
+    except (OSError, ValueError, cv2.error) as exc:
+        raise HTTPException(status_code=422, detail="Registered scan preview could not be generated") from exc
+    except Exception as exc:
+        logger.exception("Registered scan preview failed for answer sheet %s", sheet_id)
+        raise HTTPException(status_code=503, detail="Registered scan preview service is unavailable") from exc
+
+
 @router.get("/exams/{exam_id}/omr-review-queue")
 def get_omr_review_queue(
     exam_id: UUID,
