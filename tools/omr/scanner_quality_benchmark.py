@@ -204,7 +204,7 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         report["by_scanner"][f"{code} | {model}"] = summarize(items, related_questions)
 
     for key, items in sorted(by_condition.items()):
-        label = " | ".join(f"{field}={value}" for field, value in zip(CONDITION_STRATA, key))
+        label = json.dumps(list(key), ensure_ascii=False)
         sheet_ids = {r["sheet_id"] for r in items}
         related_questions = [q for q in question_rows if q["sheet_id"] in sheet_ids]
         report["by_scanner_and_conditions"][label] = summarize(items, related_questions)
@@ -263,7 +263,7 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         for label, metrics in report["by_scanner_and_conditions"].items():
-            condition_values = dict(part.split("=", 1) for part in label.split(" | "))
+            condition_values = dict(zip(CONDITION_STRATA, json.loads(label)))
             counts = metrics["capture_status_counts"]
             processing = metrics["processing_ms"]
             q = metrics["question_validation"]
