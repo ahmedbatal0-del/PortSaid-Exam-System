@@ -205,6 +205,7 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         "by_split": {},
         "by_scanner": {},
         "by_scanner_and_split": {},
+        "manifest_strata_by_scanner_and_split": {},
         "by_scanner_and_conditions": {},
         "condition_dimensions": list(CONDITION_STRATA),
         "limitations": [
@@ -254,6 +255,19 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         metrics["missing_metrics_sheet_count"] = (
             manifest_count - metrics["metrics_sheet_count"]
         )
+
+    manifest_strata = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    for meta in manifest_rows:
+        label = f"{meta['scanner_code']} | {meta['scanner_model']} | {meta['split']}"
+        for dimension in CONDITION_STRATA:
+            manifest_strata[label][dimension][meta[dimension]] += 1
+    report["manifest_strata_by_scanner_and_split"] = {
+        label: {
+            dimension: dict(sorted(values.items()))
+            for dimension, values in dimensions.items()
+        }
+        for label, dimensions in sorted(manifest_strata.items())
+    }
 
     for key, items in sorted(by_condition.items()):
         label = json.dumps(list(key), ensure_ascii=False)
