@@ -51,6 +51,12 @@ class ExamStatusUpdate(BaseModel):
     status: Literal["approved", "open", "closed"]
 
 
+
+class OMRReviewDecision(BaseModel):
+    decision: Literal["accepted", "corrected", "marked_blank"]
+    answer: str | None = Field(default=None, max_length=10)
+    note: str | None = Field(default=None, max_length=1000)
+
 class ManualGradeCreate(BaseModel):
     student_id: UUID
     answers: dict[str, str | None] = Field(min_length=1)
