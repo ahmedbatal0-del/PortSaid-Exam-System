@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from engine import analyze_image, classify_scores
+from engine import analyze_image, classify_scores, roi_ink_ratio
 
 
 class ClassificationTests(unittest.TestCase):
@@ -23,6 +23,19 @@ class ClassificationTests(unittest.TestCase):
     def test_close_scores_go_to_review(self):
         self.assertEqual(classify_scores({"A": 0.20, "B": 0.17}, min_margin=0.06)[:2],
                          ("REVIEW", ""))
+
+    def test_printed_bubble_outline_alone_is_not_counted_as_a_mark(self):
+        image = np.full((100, 100), 255, dtype=np.uint8)
+        cv2.circle(image, (50, 50), 39, 0, thickness=2)
+        ratio = roi_ink_ratio(image, [0.0, 0.0, 1.0, 1.0], 160)
+        self.assertLess(ratio, 0.18)
+
+    def test_filled_bubble_center_is_detected(self):
+        image = np.full((100, 100), 255, dtype=np.uint8)
+        cv2.circle(image, (50, 50), 39, 0, thickness=2)
+        cv2.ellipse(image, (50, 50), (15, 15), 0, 0, 360, 0, thickness=-1)
+        ratio = roi_ink_ratio(image, [0.0, 0.0, 1.0, 1.0], 160)
+        self.assertGreater(ratio, 0.18)
 
     def test_invalid_threshold_rejected(self):
         with self.assertRaises(ValueError):
