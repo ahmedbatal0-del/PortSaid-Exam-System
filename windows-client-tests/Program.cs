@@ -3,6 +3,8 @@ using PortSaid.ScannerClient;
 await StopOnFirstFailureStopsLaterPages();
 await ContinuePolicyAttemptsLaterPages();
 await SuccessfulBatchHasNoFailures();
+await EmptyBatchHasZeroCounts();
+await CancellationStopsImmediately();
 Console.WriteLine("All ScanBatchUploadPolicy tests passed.");
 
 static async Task StopOnFirstFailureStopsLaterPages()
@@ -65,4 +67,43 @@ static async Task SuccessfulBatchHasNoFailures()
 static void Assert(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
+}
+
+static async Task EmptyBatchHasZeroCounts()
+{
+    var result = await ScanBatchUploadPolicy.ExecuteAsync(
+        Array.Empty<string>(),
+        (_, _) => Task.CompletedTask,
+        stopOnFirstFailure: true);
+
+    Assert(result.AcceptedCount == 0 && result.RejectedCount == 0, "Empty batch should have zero accepted and rejected items.");
+    Assert(result.AttemptedCount == 0 && result.UnattemptedCount == 0, "Empty batch should have zero attempted and unattempted items.");
+}
+
+static async Task CancellationStopsImmediately()
+{
+    var items = new[] { "page-1", "page-2", "page-3" };
+    var attempted = new List<string>();
+    var cancelled = false;
+
+    try
+    {
+        await ScanBatchUploadPolicy.ExecuteAsync(
+            items,
+            (item, _) =>
+            {
+                attempted.Add(item);
+                return item == "page-2"
+                    ? Task.FromException(new OperationCanceledException("simulated cancellation"))
+                    : Task.CompletedTask;
+            },
+            stopOnFirstFailure: false);
+    }
+    catch (OperationCanceledException)
+    {
+        cancelled = true;
+    }
+
+    Assert(cancelled, "Cancellation must propagate to the caller.");
+    Assert(attempted.SequenceEqual(new[] { "page-1", "page-2" }), "Cancellation must stop before subsequent pages.");
 }
