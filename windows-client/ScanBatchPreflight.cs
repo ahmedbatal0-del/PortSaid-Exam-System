@@ -40,7 +40,7 @@ internal static class ScanBatchPreflight
             if (info.Length > maxBytes)
                 throw new InvalidDataException($"حجم الصورة يتجاوز الحد الآمن ({maxBytes / 1024 / 1024} MiB): {info.Name}");
 
-            Span<byte> header = stackalloc byte[8];
+            var header = new byte[8];
             string hash;
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
@@ -58,7 +58,7 @@ internal static class ScanBatchPreflight
             }
 
             var extension = info.Extension;
-            var isPng = header.SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+            var isPng = header.AsSpan().SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
             var isJpeg = header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
 
             var mediaType = isPng && extension.Equals(".png", StringComparison.OrdinalIgnoreCase)
