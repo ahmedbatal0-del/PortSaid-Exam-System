@@ -18,11 +18,13 @@ import numpy as np
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import File, Form, UploadFile
+from fastapi.responses import Response
 from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from .config import settings
+from .pdf_templates import render_answer_sheet_pdf
 from .schemas import (
     AnswerKeyUpdate,
     AnswerSheetIdentityCreate,
@@ -783,6 +785,165 @@ def update_exam_status(
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not update exam status") from exc
+
+
+
+@router.post("/exams/{exam_id}/answer-sheet-pdfs", status_code=200)
+def generate_personalized_answer_sheet_pdf(
+    exam_id: UUID,
+    payload: AnswerSheetIdentityCreate,
+    user=Depends(
+        require_roles(
+            "super_admin", "university_admin", "faculty_admin", "exam_operator"
+        )
+    ),
+):
+    """Issue/rotate a one-time identity and return its approved-template PDF."""
+    token = secrets.token_urlsafe(32)
+    sheet_id = uuid4()
+    token_hash = hashlib.sha256(token.encode("ascii")).digest()
+
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, faculty_id, status, answer_sheet_template_id
+                   FROM exams WHERE id = %s FOR UPDATE""",
+                (exam_id,),
+            )
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            if exam["status"] != "open":
+                raise HTTPException(
+                    status_code=409,
+                    detail="PDF sheets can only be issued for open exams",
+                )
+            if not exam["answer_sheet_template_id"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The exam has no approved answer-sheet template",
+                )
+
+            cur.execute(
+                """SELECT id FROM students
+                   WHERE id = %s AND faculty_id = %s AND is_active = TRUE""",
+                (payload.student_id, exam["faculty_id"]),
+            )
+            if not cur.fetchone():
+                raise HTTPException(
+                    status_code=422,
+                    detail="Student is inactive, unknown, or belongs to another faculty",
+                )
+
+            cur.execute(
+                """SELECT id, status, image_storage_key FROM answer_sheets
+                   WHERE exam_id = %s AND student_id = %s FOR UPDATE""",
+                (exam_id, payload.student_id),
+            )
+            existing_sheet = cur.fetchone()
+            if existing_sheet:
+                if existing_sheet["status"] != "issued" or existing_sheet["image_storage_key"]:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="An answer sheet already exists and cannot be reissued",
+                    )
+                sheet_id = existing_sheet["id"]
+
+            cur.execute(
+                """SELECT id, template_code, version, display_name,
+                          page_width_mm, page_height_mm, orientation,
+                          reference_dpi, layout, layout_sha256
+                   FROM answer_sheet_templates
+                   WHERE id = %s AND status = 'approved'""",
+                (exam["answer_sheet_template_id"],),
+            )
+            template = cur.fetchone()
+            if not template:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The exam template is not approved or is unavailable",
+                )
+            validate_template_layout(
+                template["layout"],
+                template["page_width_mm"],
+                template["page_height_mm"],
+            )
+
+            qr_payload = f"portsaid-exam:v1:{sheet_id}:{token}"
+            qr_png = base64.b64decode(create_identity_qr(qr_payload), validate=True)
+            pdf_bytes = render_answer_sheet_pdf(
+                template=template,
+                qr_png=qr_png,
+                exam_id=str(exam_id),
+                sheet_id=str(sheet_id),
+            )
+
+            if existing_sheet:
+                cur.execute(
+                    """UPDATE answer_sheets
+                       SET identity_token_hash = %s, form_serial = %s,
+                           template_id = %s
+                       WHERE id = %s""",
+                    (token_hash, str(sheet_id), template["id"], sheet_id),
+                )
+                audit_action = "answer_sheet.pdf.reissued"
+            else:
+                cur.execute(
+                    """INSERT INTO answer_sheets
+                           (id, exam_id, student_id, form_serial, status,
+                            identity_token_hash, template_id)
+                       VALUES (%s, %s, %s, %s, 'issued', %s, %s)""",
+                    (
+                        sheet_id, exam_id, payload.student_id, str(sheet_id),
+                        token_hash, template["id"],
+                    ),
+                )
+                audit_action = "answer_sheet.pdf.issued"
+
+            cur.execute(
+                """INSERT INTO audit_logs
+                       (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, %s, 'answer_sheet', %s, %s)""",
+                (
+                    user["id"],
+                    audit_action,
+                    sheet_id,
+                    Jsonb(
+                        {
+                            "exam_id": str(exam_id),
+                            "template_id": str(template["id"]),
+                            "template_code": template["template_code"],
+                            "template_version": template["version"],
+                            "layout_sha256": template["layout_sha256"],
+                            "output": "application/pdf",
+                        }
+                    ),
+                ),
+            )
+
+        filename = f"answer-sheet-{str(sheet_id)}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+    except HTTPException:
+        raise
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="An answer sheet already exists for this student and exam",
+        ) from exc
+    except Exception as exc:
+        logger.exception("Could not generate personalized answer-sheet PDF")
+        raise HTTPException(
+            status_code=503, detail="Could not generate answer-sheet PDF"
+        ) from exc
 
 
 @router.post("/exams/{exam_id}/answer-sheet-identities", status_code=201)
