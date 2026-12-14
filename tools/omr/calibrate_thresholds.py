@@ -62,9 +62,14 @@ def parse_grid(value: str, kind: str) -> tuple:
 
 def load_references(path: Path, calibration_sheets: set[str]) -> dict:
     rows = read_csv(path)
-    missing = sorted(REFERENCE_FIELDS - set(rows[0] if rows else {}))
-    if missing:
-        raise ValueError(f"Reference CSV missing columns: {missing}")
+    headers = set(rows[0]) if rows else set()
+    allowed = REFERENCE_FIELDS | {"split"}
+    missing = sorted(REFERENCE_FIELDS - headers)
+    extra = sorted(headers - allowed)
+    if missing or extra:
+        raise ValueError(
+            f"Reference CSV columns invalid; missing={missing}, unexpected columns={extra}"
+        )
     references = {}
     for row in rows:
         if row["dataset_type"].upper() != "FIELD":
