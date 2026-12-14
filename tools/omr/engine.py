@@ -18,6 +18,11 @@ from typing import Any
 import cv2
 import numpy as np
 
+try:
+    from .registration import register_scan
+except ImportError:  # Support direct script execution and unittest discovery.
+    from registration import register_scan
+
 
 def classify_scores(scores: dict[str, float], mark_ratio_min: float = 0.18,
                     min_margin: float = 0.06) -> tuple[str, str, float]:
@@ -56,7 +61,11 @@ def load_layout(path: Path) -> dict[str, Any]:
     return layout
 
 
-def roi_ink_ratio(gray: np.ndarray, roi: list[float], dark_pixel_threshold: int) -> float:
+def roi_ink_ratio(gray: np.ndarray, roi: list[float], dark_pixel_threshold: int,
+                   measurement_fraction: float = 0.60) -> float:
+    """Measure ink in the central part of a bubble ROI, excluding its printed ring."""
+    if not 0.2 <= measurement_fraction <= 1.0:
+        raise ValueError("measurement_fraction must be between 0.2 and 1.0")
     height, width = gray.shape[:2]
     x, y, w, h = roi
     x0, y0 = int(round(x * width)), int(round(y * height))
@@ -64,17 +73,46 @@ def roi_ink_ratio(gray: np.ndarray, roi: list[float], dark_pixel_threshold: int)
     crop = gray[y0:y1, x0:x1]
     if crop.size == 0 or crop.shape[0] < 3 or crop.shape[1] < 3:
         raise ValueError("ROI is empty or too small; review the template geometry")
-    # The layout should target the bubble's inner fill area, not its printed border.
+    # PDF currently draws the bubble outline inside its ROI. Use a centered inner
+    # window so the printed ring does not itself cross the mark threshold.
+    inner_w = max(3, int(round(crop.shape[1] * measurement_fraction)))
+    inner_h = max(3, int(round(crop.shape[0] * measurement_fraction)))
+    cx, cy = crop.shape[1] // 2, crop.shape[0] // 2
+    left = max(0, cx - inner_w // 2)
+    top = max(0, cy - inner_h // 2)
+    crop = crop[top:min(crop.shape[0], top + inner_h),
+                left:min(crop.shape[1], left + inner_w)]
     return float(np.mean(crop < dark_pixel_threshold))
 
 
 def analyze_image(image_path: Path, layout: dict[str, Any], sheet_id: str,
                   dark_pixel_threshold: int = 160, mark_ratio_min: float = 0.18,
-                  min_margin: float = 0.06) -> list[dict[str, str]]:
+                  min_margin: float = 0.06, register_page: bool = False,
+                  dpi: int = 300, registered_out: Path | None = None) -> list[dict[str, str]]:
     image = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
     if image is None:
         raise ValueError(f"Cannot read image: {image_path}")
+    registration_error = ""
+    if register_page:
+        try:
+            result = register_scan(image, layout, dpi=dpi)
+            image = result.aligned
+            if registered_out is not None:
+                registered_out.parent.mkdir(parents=True, exist_ok=True)
+                if not cv2.imwrite(str(registered_out), image):
+                    raise ValueError("Could not write registered image")
+        except (ValueError, cv2.error) as exc:
+            registration_error = str(exc)
     rows = []
+    if registration_error:
+        return [{
+            "sheet_id": sheet_id,
+            "question_no": str(question["question_no"]),
+            "predicted_answer": "",
+            "status": "REVIEW",
+            "confidence": "0.0000",
+            "review_reason": registration_error,
+        } for question in layout["questions"]]
     for question in layout["questions"]:
         scores = {
             str(option): roi_ink_ratio(image, roi, dark_pixel_threshold)
@@ -87,6 +125,7 @@ def analyze_image(image_path: Path, layout: dict[str, Any], sheet_id: str,
             "predicted_answer": answer,
             "status": status,
             "confidence": f"{confidence:.4f}",
+            "review_reason": "",
         })
     return rows
 
@@ -100,19 +139,28 @@ def main() -> int:
     parser.add_argument("--dark-pixel-threshold", type=int, default=160)
     parser.add_argument("--mark-ratio-min", type=float, default=0.18)
     parser.add_argument("--min-margin", type=float, default=0.06)
+    parser.add_argument("--register", action="store_true",
+                        help="Register the scan using the template fiducials and QR position before OMR")
+    parser.add_argument("--dpi", type=int, default=300,
+                        help="Target template raster DPI when --register is enabled")
+    parser.add_argument("--registered-out", type=Path,
+                        help="Optional path to save the aligned image")
     args = parser.parse_args()
     if not 0 <= args.dark_pixel_threshold <= 255:
         raise ValueError("--dark-pixel-threshold must be 0..255")
     layout = load_layout(args.layout)
     rows = analyze_image(args.image, layout, args.sheet_id,
-                         args.dark_pixel_threshold, args.mark_ratio_min, args.min_margin)
+                         args.dark_pixel_threshold, args.mark_ratio_min, args.min_margin,
+                         args.register, args.dpi, args.registered_out)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["sheet_id", "question_no", "predicted_answer", "status", "confidence"])
+        writer = csv.DictWriter(f, fieldnames=["sheet_id", "question_no", "predicted_answer", "status", "confidence", "review_reason"])
         writer.writeheader()
         writer.writerows(rows)
     print(f"Processed {len(rows)} questions. Output: {args.out}")
-    print("WARNING: prototype only; page registration, identity validation and threshold calibration are not included.")
+    if args.register:
+        print("Page registration was requested; inspect REVIEW rows before any downstream use.")
+    print("WARNING: prototype only; QR identity validation, threshold calibration and production validation are not included.")
     return 0
 
 

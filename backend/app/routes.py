@@ -36,6 +36,7 @@ from .schemas import (
     StudentCreate,
 )
 from .auth import get_current_user, require_roles, enforce_faculty_scope
+from tools.omr.engine import analyze_image
 
 router = APIRouter(prefix="/api/v1", tags=["Academic operations"], dependencies=[Depends(get_current_user)])
 MAX_STUDENT_IMPORT_BYTES = 5 * 1024 * 1024
@@ -427,8 +428,8 @@ def validate_template_layout(layout: dict, page_width_mm: Decimal, page_height_m
         return isinstance(roi, list) and len(roi) == 4 and all(isinstance(v, (int, float)) for v in roi) and all(0 <= v <= 1 for v in roi) and roi[2] > 0 and roi[3] > 0 and roi[0] + roi[2] <= 1 and roi[1] + roi[3] <= 1
 
     fiducials = layout.get("fiducials")
-    if not isinstance(fiducials, list) or len(fiducials) < 4:
-        raise HTTPException(status_code=422, detail="At least four fiducial regions are required")
+    if not isinstance(fiducials, list) or len(fiducials) != 4:
+        raise HTTPException(status_code=422, detail="Exactly four fiducial regions are required by the current registration engine")
     ids = set()
     for marker in fiducials:
         if not isinstance(marker, dict) or not isinstance(marker.get("id"), str) or not valid_roi(marker.get("roi")):
@@ -1187,6 +1188,76 @@ async def receive_answer_sheet(
         raise HTTPException(
             status_code=503, detail="Could not store answer sheet"
         ) from exc
+
+
+@router.post("/answer-sheets/{sheet_id}/omr-preview")
+def preview_answer_sheet_omr(
+    sheet_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    """Run a non-persistent OMR preview using the exact approved template bound to the issued sheet."""
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT sheet.id, sheet.exam_id, sheet.status, sheet.image_storage_key,
+                          sheet.image_sha256, sheet.template_id, exam.faculty_id, exam.status AS exam_status,
+                          exam.answer_sheet_template_id, template.id AS approved_template_id,
+                          template.reference_dpi, template.page_width_mm, template.page_height_mm,
+                          template.layout, template.layout_sha256,
+                          template.status AS template_status
+                   FROM answer_sheets AS sheet
+                   JOIN exams AS exam ON exam.id = sheet.exam_id
+                   JOIN answer_sheet_templates AS template ON template.id = sheet.template_id
+                   WHERE sheet.id = %s
+                   FOR SHARE OF sheet, exam, template""",
+                (sheet_id,),
+            )
+            record = cur.fetchone()
+            if not record:
+                raise HTTPException(status_code=404, detail="Answer sheet or its bound template was not found")
+            enforce_faculty_scope(user, record["faculty_id"])
+            if record["status"] != "received" or not record["image_storage_key"]:
+                raise HTTPException(status_code=409, detail="Only received answer sheets can be processed")
+            if record["exam_status"] not in ("open", "closed"):
+                raise HTTPException(status_code=409, detail="Exam is not eligible for OMR preview")
+            if record["template_status"] != "approved" or record["template_id"] != record["approved_template_id"] or record["answer_sheet_template_id"] != record["template_id"]:
+                raise HTTPException(status_code=409, detail="Sheet, exam and approved template bindings do not match")
+            canonical = json.dumps(record["layout"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            actual_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(actual_hash, record["layout_sha256"].strip()):
+                raise HTTPException(status_code=409, detail="Approved template layout hash verification failed")
+            storage_root = Path(settings.answer_sheet_storage_dir).resolve()
+            image_path = (storage_root / record["image_storage_key"]).resolve()
+            if storage_root not in image_path.parents or not image_path.is_file():
+                raise HTTPException(status_code=404, detail="Stored answer-sheet image is unavailable")
+            image_digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
+            if not record["image_sha256"] or not hmac.compare_digest(image_digest, record["image_sha256"].strip()):
+                raise HTTPException(status_code=409, detail="Stored answer-sheet image integrity check failed")
+            validate_template_layout(record["layout"], record["page_width_mm"], record["page_height_mm"])
+            layout = record["layout"]
+            dpi = int(record["reference_dpi"])
+            exam_id = record["exam_id"]
+        rows = analyze_image(
+            image_path, layout, str(sheet_id), register_page=True, dpi=dpi
+        )
+        return {
+            "answer_sheet_id": str(sheet_id),
+            "exam_id": str(exam_id),
+            "template_id": str(record["template_id"]),
+            "template_layout_sha256": actual_hash,
+            "processing_mode": "preview_only",
+            "persisted": False,
+            "results": rows,
+            "requires_human_review": any(row["status"] != "ANSWER" for row in rows),
+            "warning": "Prototype OMR output only. Do not publish grades from this preview.",
+        }
+    except HTTPException:
+        raise
+    except (OSError, ValueError, cv2.error) as exc:
+        raise HTTPException(status_code=422, detail="OMR preview could not be completed; send the sheet for human review") from exc
+    except Exception as exc:
+        logger.exception("OMR preview failed for answer sheet %s", sheet_id)
+        raise HTTPException(status_code=503, detail="OMR preview service is unavailable") from exc
 
 
 @router.post("/exams/{exam_id}/manual-grades", status_code=201)
