@@ -17,7 +17,7 @@ import numpy as np
 
 try:
     from .engine import analyze_image
-    except ImportError:
+except ImportError:
     from engine import analyze_image
 
 
