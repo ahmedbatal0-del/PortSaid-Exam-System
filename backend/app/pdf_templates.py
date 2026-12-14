@@ -1,0 +1,153 @@
+"""Deterministic PDF rendering for approved, versioned answer-sheet layouts."""
+from __future__ import annotations
+
+import io
+from decimal import Decimal
+from typing import Any
+
+from reportlab.lib import colors
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
+
+POINTS_PER_MM = 72.0 / 25.4
+
+
+def normalized_roi_to_pdf(roi, page_width_pt: float, page_height_pt: float):
+    """Convert [x, y, width, height] from normalized top-left to PDF bottom-left."""
+    if not isinstance(roi, (list, tuple)) or len(roi) != 4:
+        raise ValueError("ROI must contain four numeric normalized values")
+    if any(not isinstance(value, (int, float)) for value in roi):
+        raise ValueError("ROI must contain four numeric normalized values")
+    x, y, width, height = (float(value) for value in roi)
+    if (
+        x < 0 or y < 0 or width <= 0 or height <= 0
+        or x + width > 1 or y + height > 1
+    ):
+        raise ValueError("ROI lies outside normalized page bounds")
+    return (
+        x * page_width_pt,
+        (1.0 - y - height) * page_height_pt,
+        width * page_width_pt,
+        height * page_height_pt,
+    )
+
+
+def _overlap(a, b):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
+def _validate_regions(layout: dict[str, Any]) -> None:
+    regions = []
+    for marker in layout.get("fiducials", []):
+        regions.append((f"fiducial:{marker['id']}", marker["roi"]))
+    regions.append(("identity:qr", layout["identity"]["qr_roi"]))
+    for question in layout.get("questions", []):
+        for option, roi in question["options"].items():
+            regions.append((f"q{question['question_no']}:{option}", roi))
+    for index, (name, roi) in enumerate(regions):
+        for other_name, other_roi in regions[index + 1:]:
+            if _overlap(tuple(roi), tuple(other_roi)):
+                raise ValueError(f"Template regions overlap: {name} and {other_name}")
+
+
+def render_answer_sheet_pdf(*, template, qr_png: bytes, exam_id: str, sheet_id: str) -> bytes:
+    """Render one personalized PDF using an approved template snapshot."""
+    width_mm = float(Decimal(str(template["page_width_mm"])))
+    height_mm = float(Decimal(str(template["page_height_mm"])))
+    orientation = str(template["orientation"])
+    if width_mm <= 0 or height_mm <= 0:
+        raise ValueError("Template page dimensions must be positive")
+    if orientation == "portrait" and width_mm > height_mm:
+        raise ValueError("Portrait template dimensions are inconsistent")
+    if orientation == "landscape" and height_mm > width_mm:
+        raise ValueError("Landscape template dimensions are inconsistent")
+
+    layout = template["layout"]
+    if layout.get("coordinate_system") != "normalized":
+        raise ValueError("Only normalized template coordinates are supported")
+    page = layout.get("page", {})
+    if (
+        Decimal(str(page.get("width_mm"))) != Decimal(str(template["page_width_mm"]))
+        or Decimal(str(page.get("height_mm"))) != Decimal(str(template["page_height_mm"]))
+    ):
+        raise ValueError("Layout dimensions do not match the approved template")
+    _validate_regions(layout)
+
+    page_width = width_mm * POINTS_PER_MM
+    page_height = height_mm * POINTS_PER_MM
+    output = io.BytesIO()
+    pdf = canvas.Canvas(output, pagesize=(page_width, page_height), pageCompression=1)
+    pdf.setTitle(f"Answer Sheet {sheet_id}")
+    pdf.setAuthor("Port Said University Exam System")
+    pdf.setSubject(
+        f"Template {template['template_code']} v{template['version']} | "
+        f"template_id={template['id']} | layout_sha256={template['layout_sha256']}"
+    )
+    pdf.setKeywords(
+        f"answer-sheet,template:{template['template_code']},"
+        f"version:{template['version']},template-id:{template['id']},"
+        f"layout-sha256:{template['layout_sha256']}"
+    )
+
+    # English fixed labels avoid unsupported Arabic glyphs in built-in Helvetica.
+    # No student name, student code, or raw identity token is printed.
+    pdf.setFillColor(colors.black)
+    pdf.setFont("Helvetica-Bold", 10)
+    pdf.drawString(0.10 * page_width, 0.91 * page_height, "PORT SAID UNIVERSITY")
+    pdf.setFont("Helvetica", 8)
+    pdf.drawString(0.10 * page_width, 0.885 * page_height, "ANSWER SHEET")
+    pdf.drawString(0.10 * page_width, 0.86 * page_height, f"EXAM REF: {exam_id[:8].upper()}")
+    pdf.drawString(0.10 * page_width, 0.835 * page_height, f"SHEET REF: {sheet_id[:8].upper()}")
+
+    for marker in layout["fiducials"]:
+        x, y, w, h = normalized_roi_to_pdf(marker["roi"], page_width, page_height)
+        pdf.setFillColor(colors.black)
+        pdf.rect(x, y, w, h, stroke=0, fill=1)
+
+    qx, qy, qw, qh = normalized_roi_to_pdf(
+        layout["identity"]["qr_roi"], page_width, page_height
+    )
+    qr_reader = ImageReader(io.BytesIO(qr_png))
+    qr_width, qr_height = qr_reader.getSize()
+    if qr_width <= 0 or qr_height <= 0:
+        raise ValueError("QR image is empty")
+    scale = min(qw / qr_width, qh / qr_height)
+    draw_width, draw_height = qr_width * scale, qr_height * scale
+    pdf.drawImage(
+        qr_reader,
+        qx + (qw - draw_width) / 2,
+        qy + (qh - draw_height) / 2,
+        width=draw_width,
+        height=draw_height,
+        preserveAspectRatio=True,
+        mask="auto",
+    )
+
+    pdf.setLineWidth(0.8)
+    pdf.setStrokeColor(colors.black)
+    for question in layout["questions"]:
+        first_roi = next(iter(question["options"].values()))
+        fx, fy, fw, fh = normalized_roi_to_pdf(first_roi, page_width, page_height)
+        pdf.setFillColor(colors.black)
+        pdf.setFont("Helvetica-Bold", 7)
+        pdf.drawRightString(max(0.06 * page_width, fx - 18), fy + fh * 0.28, str(question["question_no"]))
+        for option, roi in question["options"].items():
+            x, y, w, h = normalized_roi_to_pdf(roi, page_width, page_height)
+            diameter = min(w, h) * 0.78
+            center_x, center_y = x + w / 2, y + h / 2
+            pdf.circle(center_x, center_y, diameter / 2, stroke=1, fill=0)
+            pdf.setFont("Helvetica", 6)
+            pdf.drawString(x + w + 1.5, center_y - 2, str(option)[:3])
+
+    pdf.setFont("Helvetica", 5)
+    pdf.drawString(
+        0.10 * page_width,
+        0.015 * page_height,
+        f"{template['template_code']} v{template['version']} | "
+        f"TPL {str(template['id'])[:8]} | SHA {str(template['layout_sha256'])[:16]}",
+    )
+    pdf.showPage()
+    pdf.save()
+    return output.getvalue()
