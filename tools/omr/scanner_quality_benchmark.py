@@ -319,6 +319,8 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
                 "exact_match_rate": q["exact_match_rate"],
                 "review_or_nonanswer_count": q["review_or_nonanswer_count"],
                 "review_or_nonanswer_rate": q["review_or_nonanswer_rate"],
+                "silent_misread_count": q["silent_misread_count"],
+                "silent_misread_rate": q["silent_misread_rate"],
             })
     with (output / "scanner_condition_benchmark.csv").open(
         "w", encoding="utf-8-sig", newline=""
@@ -330,6 +332,7 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
             "processing_median_ms", "processing_p95_ms", "question_count",
             "scored_question_count", "exact_match_count", "exact_match_rate",
             "review_or_nonanswer_count", "review_or_nonanswer_rate",
+            "silent_misread_count", "silent_misread_rate",
         ]
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
@@ -354,6 +357,8 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
                 "exact_match_rate": q["exact_match_rate"],
                 "review_or_nonanswer_count": q["review_or_nonanswer_count"],
                 "review_or_nonanswer_rate": q["review_or_nonanswer_rate"],
+                "silent_misread_count": q["silent_misread_count"],
+                "silent_misread_rate": q["silent_misread_rate"],
             })
     return report
 
