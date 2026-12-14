@@ -124,6 +124,10 @@ internal static class WiaAdfBatchAcquisition
             cancellationToken.ThrowIfCancellationRequested();
             callback = new WiaTransferCallback(destinationDirectory, expectedPages, transfer, cancellationToken);
             var transferHresult = transfer.Download(0, callback);
+            if (callback.CancelFailureHresult != 0)
+                throw new COMException(
+                    $"فشل طلب إلغاء نقل WIA. HRESULT: 0x{unchecked((uint)callback.CancelFailureHresult):X8}.",
+                    callback.CancelFailureHresult);
             if (transferHresult == 1 || cancellationToken.IsCancellationRequested)
                 throw new OperationCanceledException("ألغى المشغل عملية مسح ADF.", cancellationToken);
             if (transferHresult != 0)
@@ -326,6 +330,7 @@ internal static class WiaAdfBatchAcquisition
 
         public IReadOnlyList<string> PageFiles => _pageFiles;
         public bool TransferCompleted { get; private set; }
+        public int CancelFailureHresult { get; private set; }
         public int TransferCallback(int flags, ref WiaTransferParams parameters)
         {
             if (_cancellationToken.IsCancellationRequested)
@@ -335,9 +340,20 @@ internal static class WiaAdfBatchAcquisition
                 // Cancel call while Download is blocked on its STA thread.
                 if (Interlocked.Exchange(ref _cancelIssued, 1) == 0)
                 {
-                    var cancelResult = _transfer.Cancel();
-                    if (cancelResult != 0)
-                        return cancelResult;
+                    try
+                    {
+                        var cancelResult = _transfer.Cancel();
+                        if (cancelResult != 0)
+                        {
+                            CancelFailureHresult = cancelResult;
+                            return cancelResult;
+                        }
+                    }
+                    catch (COMException ex)
+                    {
+                        CancelFailureHresult = ex.ErrorCode;
+                        return ex.ErrorCode;
+                    }
                 }
                 return 0; // S_OK; the device transfer has been asked to cancel.
             }
