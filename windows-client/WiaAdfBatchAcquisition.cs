@@ -3,9 +3,10 @@ using System.Runtime.InteropServices;
 namespace PortSaid.ScannerClient;
 
 /// <summary>
-/// WIA 2.0 ADF acquisition. Requests one simplex page per transfer until the declared count is reached.
-/// Any incomplete acquisition fails the whole local batch; no partial batch is uploaded.
-/// Hardware/driver behavior must still be verified on the target scanner.
+/// Experimental WIA 2.0 ADF acquisition. Requests one simplex page per ShowTransfer call.
+/// Microsoft defines WIA_IPS_PAGES as the page count to acquire from the feeder in the scan session;
+/// repeated one-page ShowTransfer calls are not guaranteed to advance consistently across all drivers.
+/// Any incomplete acquisition fails the whole local batch; hardware/driver behavior must be verified.
 /// </summary>
 internal static class WiaAdfBatchAcquisition
 {
