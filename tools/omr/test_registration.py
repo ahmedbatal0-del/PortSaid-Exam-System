@@ -14,7 +14,7 @@ class RegistrationTests(unittest.TestCase):
                 {"id": "br", "roi": [0.935, 0.935, 0.025, 0.025]},
                 {"id": "bl", "roi": [0.04, 0.935, 0.025, 0.025]},
             ],
-            "identity": {"qr_roi": [0.725, 0.08, 0.12, 0.12]},
+            "identity": {"qr_roi": [0.717, 0.08, 0.12, 0.12]},
         }
 
     def _page(self):
