@@ -84,7 +84,9 @@ def evaluate_readiness(benchmark: dict, policy: dict) -> dict:
             q = metrics.get("question_validation", {})
             processing = metrics.get("processing_ms", {})
             observed = {
-                "test_sheet_count": metrics.get("sheet_count"),
+                "test_sheet_count": metrics.get("manifest_sheet_count", metrics.get("sheet_count")),
+                "metrics_sheet_count": metrics.get("metrics_sheet_count", metrics.get("sheet_count")),
+                "missing_metrics_sheet_count": metrics.get("missing_metrics_sheet_count", 0),
                 "scored_question_count": q.get("scored_question_count"),
                 "silent_misread_count": q.get("silent_misread_count"),
                 "registration_success_rate": metrics.get("registration_success_rate"),
@@ -92,6 +94,9 @@ def evaluate_readiness(benchmark: dict, policy: dict) -> dict:
                 "registration_attempt_count": metrics.get("registration_attempt_count"),
             }
             comparisons = (
+                ("all_manifest_sheets_have_metrics",
+                 observed["missing_metrics_sheet_count"], 0,
+                 lambda a, b: a is not None and a == b),
                 ("test_sheet_count", observed["test_sheet_count"],
                  criteria["min_test_sheets"], lambda a, b: a is not None and a >= b),
                 ("scored_question_count", observed["scored_question_count"],
