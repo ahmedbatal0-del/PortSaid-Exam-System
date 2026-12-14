@@ -1146,3 +1146,106 @@ def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
         ("C", "B", "corrected", "second reviewer correction"),
     ]
     assert grades == 0
+
+
+
+def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.database_url", test_database_url)
+    faculty_code = f"SCAN-{uuid.uuid4().hex[:10]}"
+    username = f"scanner-admin-{uuid.uuid4().hex}"
+    password = "synthetic-scanner-session-password"
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (faculty_code, "كلية اختبار جلسات المسح"),
+        ).fetchone()[0]
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, hash_password(password), "Scanner Session Test Admin"),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+               (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                total_marks, question_count, status)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 20, 20, 'open')
+               RETURNING id""",
+            (faculty_id, "Synthetic scanner course", "Synthetic scanner session exam"),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        created = client.post(
+            f"/api/v1/exams/{exam_id}/scan-sessions",
+            headers=headers,
+            json={
+                "scanner_code": "SCN-TEST-01",
+                "scanner_model": "Synthetic Scanner Model",
+                "source_device": "Lab station A",
+            },
+        )
+        assert created.status_code == 201, created.text
+        session = created.json()
+        assert session["status"] == "active"
+        assert session["scanner_code"] == "SCN-TEST-01"
+        assert session["scanner_model"] == "Synthetic Scanner Model"
+        assert session["total_pages"] == 0
+        assert session["accepted_pages"] == 0
+        assert session["rejected_pages"] == 0
+        assert session["failed_pages"] == 0
+        session_id = session["id"]
+
+        listed = client.get(
+            f"/api/v1/exams/{exam_id}/scan-sessions", headers=headers
+        )
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["count"] == 1
+        assert listed.json()["items"][0]["id"] == session_id
+
+        details = client.get(
+            f"/api/v1/scan-sessions/{session_id}", headers=headers
+        )
+        assert details.status_code == 200, details.text
+        assert details.json()["session"]["operator_id"] == user_id
+        assert details.json()["sheet_count"] == 0
+
+        completed = client.post(
+            f"/api/v1/scan-sessions/{session_id}/complete", headers=headers
+        )
+        assert completed.status_code == 200, completed.text
+        assert completed.json()["status"] == "completed"
+        assert completed.json()["completed_at"] is not None
+
+        repeated = client.post(
+            f"/api/v1/scan-sessions/{session_id}/complete", headers=headers
+        )
+        assert repeated.status_code == 409
+
+    with psycopg.connect(test_database_url) as connection:
+        stored = connection.execute(
+            """SELECT status, scanner_code, scanner_model, total_pages,
+                      accepted_pages, rejected_pages, failed_pages, completed_at
+               FROM scan_batches WHERE id = %s""",
+            (session_id,),
+        ).fetchone()
+        audit_actions = connection.execute(
+            """SELECT action FROM audit_logs
+               WHERE entity_type = 'scan_batch' AND entity_id = %s
+               ORDER BY created_at""",
+            (session_id,),
+        ).fetchall()
+    assert stored == (
+        "completed", "SCN-TEST-01", "Synthetic Scanner Model",
+        0, 0, 0, 0, stored[-1],
+    )
+    assert stored[-1] is not None
+    assert [row[0] for row in audit_actions] == [
+        "scanner_session.started", "scanner_session.completed"
+    ]
