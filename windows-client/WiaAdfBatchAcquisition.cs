@@ -380,6 +380,9 @@ internal static class WiaAdfBatchAcquisition
             if (_pageFiles.Count >= _expectedPages)
                 return unchecked((int)0x8007000E); // E_OUTOFMEMORY: reject unexpected extra page.
 
+            // WIA percentage is per page; reset the UI before the next stream starts.
+            _progress.Report(0);
+
             var path = Path.Combine(_destinationDirectory, $"wia-page-{_pageFiles.Count + 1:D4}.bmp");
             var hresult = SHCreateStreamOnFileEx(
                 path,
