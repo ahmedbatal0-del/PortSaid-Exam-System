@@ -73,6 +73,8 @@ def main() -> int:
         row["option_labels"] = ";".join(sorted(options(required(row, "option_labels", "reference"))))
         if not row["option_labels"] or not options(row["reference_marked_options"]).issubset(options(row["option_labels"])):
             raise ValueError(f"Invalid option_labels/reference_marked_options for {key}")
+        if status == "ANSWER" and row["reference_answer"] not in options(row["option_labels"]):
+            raise ValueError(f"reference_answer must be one of option_labels for {key}")
         if status == "ANSWER" and not row["reference_answer"]:
             raise ValueError(f"ANSWER reference requires reference_answer for {key}")
         if status != "ANSWER" and row["reference_answer"]:
@@ -130,7 +132,7 @@ def main() -> int:
             if refstatus != "REVIEW":
                 ref_marks = options(ref.get("reference_marked_options", ""))
                 pred_marks = options(pred.get("marked_options", "")) if pred else set()
-                # The option universe is the union of observed reference and predicted labels.
+                # Use the full answer-option set declared by the independently reviewed template.
                 universe = options(ref["option_labels"])
                 for option in universe:
                     truth, guess = option in ref_marks, option in pred_marks
