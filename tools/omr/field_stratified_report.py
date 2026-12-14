@@ -223,7 +223,14 @@ def main() -> int:
     report = build_report(args.questions, args.manifest, args.out,
                           args.bootstrap_repetitions, args.seed)
     print(json.dumps({"report_type": report["report_type"],
-                      "overall": report["overall"]}, ensure_ascii=False, indent=2))
+                      "overall_descriptive_only": report["overall_descriptive_only"],
+                      "by_split": {
+                          split: {
+                              "question_count": metrics["question_count"],
+                              "question_exact_match_rate": metrics["question_exact_match_rate"],
+                          }
+                          for split, metrics in report["by_split"].items()
+                      }}, ensure_ascii=False, indent=2))
     return 0
 
 
