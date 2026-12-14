@@ -93,7 +93,7 @@ class ScannerQualityBenchmarkTests(unittest.TestCase):
             with split_csv.open("r", encoding="utf-8-sig", newline="") as stream:
                 split_rows = list(csv.DictReader(stream))
             self.assertEqual({row["split"] for row in split_rows}, {"CALIBRATION", "TEST"})
-            condition_csv = root / "out" / "scanner_condition_benchmark.csv
+            condition_csv = root / "out" / "scanner_condition_benchmark.csv"
             self.assertTrue(condition_csv.exists())
             with condition_csv.open("r", encoding="utf-8-sig", newline="") as stream:
                 condition_rows = list(csv.DictReader(stream))
