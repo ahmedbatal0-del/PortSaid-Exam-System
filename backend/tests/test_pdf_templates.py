@@ -73,8 +73,8 @@ def test_pdf_contains_template_traceability_and_a4_media_box():
     assert b"PSU-TEST-A4" in pdf
     assert b"layout-sha256:" in pdf
     assert b"a" * 64 in pdf
-    assert f"{210 * POINTS_PER_MM:.2f}".encode() in pdf
-    assert f"{297 * POINTS_PER_MM:.2f}".encode() in pdf
+    assert f"{210 * POINTS_PER_MM:.4f}".encode() in pdf
+    assert f"{297 * POINTS_PER_MM:.4f}".encode() in pdf
 
 
 def test_landscape_page_size_is_supported():
@@ -87,8 +87,8 @@ def test_landscape_page_size_is_supported():
         template=template, qr_png=qr_png, exam_id="12345678", sheet_id="87654321"
     )
     assert pdf.startswith(b"%PDF-")
-    assert f"{297 * POINTS_PER_MM:.2f}".encode() in pdf
-    assert f"{210 * POINTS_PER_MM:.2f}".encode() in pdf
+    assert f"{297 * POINTS_PER_MM:.4f}".encode() in pdf
+    assert f"{210 * POINTS_PER_MM:.4f}".encode() in pdf
 
 
 def test_overlapping_registration_or_answer_regions_are_rejected():
