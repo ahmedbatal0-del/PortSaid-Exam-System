@@ -1080,6 +1080,18 @@ def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
         )
         assert final_queue.status_code == 200
         assert final_queue.json()["count"] == 0
+        assert final_queue.json()["pending_count"] == 0
+        assert final_queue.json()["reviewed_count"] == 2
+        assert final_queue.json()["total_flagged_count"] == 2
+        history_by_question = {
+            item["question_number"]: item for item in final_queue.json()["items"]
+        }
+        assert history_by_question[2]["reviewed_answer"] == "B"
+        assert history_by_question[2]["last_review_decision"] == "corrected"
+        assert history_by_question[2]["last_previous_answer"] == "C"
+        assert history_by_question[2]["last_new_answer"] == "B"
+        assert history_by_question[3]["reviewed_answer"] == ""
+        assert history_by_question[3]["last_review_decision"] == "marked_blank"
 
         received = client.get(
             f"/api/v1/exams/{exam_id}/received-answer-sheets", headers=headers
