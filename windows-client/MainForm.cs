@@ -23,7 +23,8 @@ public sealed class MainForm : Form
     private readonly ComboBox _sessionBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 390, Enabled = false };
     private readonly Button _completeButton = new() { Text = "إنهاء الجلسة", AutoSize = true, Enabled = false };
     private readonly Button _uploadButton = new() { Text = "اختيار صور ممسوحة ورفعها", AutoSize = true, Enabled = false };
-    private readonly Button _wiaButton = new() { Text = "مسح صورة من جهاز WIA", AutoSize = true, Enabled = false };
+    private readonly Button _wiaButton = new() { Text = "مسح صورة واحدة من WIA", AutoSize = true, Enabled = false };
+    private readonly Button _wiaAdfButton = new() { Text = "مسح دفعة من ADF", AutoSize = true, Enabled = false };
     private readonly Button _discoverScannersButton = new() { Text = "اكتشاف الماسحات وقدراتها", AutoSize = true, Enabled = false };
     private readonly Label _status = new() { AutoSize = true, Text = "غير متصل بالخادم" };
     private readonly TextBox _log = new()
@@ -83,6 +84,7 @@ public sealed class MainForm : Form
         _completeButton.Click += async (_, _) => await CompleteSessionAsync();
         _uploadButton.Click += async (_, _) => await UploadImagesAsync();
         _wiaButton.Click += async (_, _) => await ScanFromWiaAsync();
+        _wiaAdfButton.Click += async (_, _) => await ScanAdfBatchAsync();
         _discoverScannersButton.Click += (_, _) => DiscoverWiaScanners();
         FormClosed += (_, _) => _http.Dispose();
     }
@@ -144,6 +146,7 @@ public sealed class MainForm : Form
         var flow = NewFlow();
         flow.Controls.Add(_uploadButton);
         flow.Controls.Add(_wiaButton);
+        flow.Controls.Add(_wiaAdfButton);
         flow.Controls.Add(_discoverScannersButton);
         flow.Controls.Add(new Label
         {
@@ -193,6 +196,7 @@ public sealed class MainForm : Form
         _completeButton.Enabled = !_busy && activeSession;
         _uploadButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
         _wiaButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
+        _wiaAdfButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
         _discoverScannersButton.Enabled = !_busy;
     }
 
@@ -451,6 +455,55 @@ public sealed class MainForm : Form
             {
                 try { File.Delete(temporaryImagePath); }
                 catch (IOException ex) { AddLog($"تعذر حذف الصورة المؤقتة: {ex.Message}"); }
+            }
+            SetBusy(false);
+        }
+    }
+
+    private async Task ScanAdfBatchAsync()
+    {
+        if (_busy || _examBox.SelectedItem is not ExamOption || _sessionBox.SelectedItem is not SessionOption)
+            return;
+
+        using var options = new WiaAdfBatchDialog();
+        if (options.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        var expectedPages = options.ExpectedPages;
+        if (MessageBox.Show(
+            $"سيحاول البرنامج مسح {expectedPages} صفحة أحادية الوجه من وحدة ADF.\nلن تُرفع أي صفحة إذا لم يكتمل المسح المحلي للعدد المطلوب.\nتأكد من تحميل العدد نفسه وعدم تفعيل المسح المزدوج في تعريف الجهاز. متابعة؟",
+            "تأكيد مسح دفعة ADF", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+
+        var tempDirectory = Path.Combine(Path.GetTempPath(), $"portsaid-adf-{Guid.NewGuid():N}");
+        SetBusy(true);
+        try
+        {
+            var pages = WiaAdfBatchAcquisition.Acquire(tempDirectory, expectedPages);
+            if (pages is null)
+            {
+                AddLog("ألغى المستخدم اختيار جهاز ADF.");
+                return;
+            }
+
+            AddLog($"اكتمل المسح المحلي: {pages.Count} صفحة. لم يبدأ الرفع قبل اكتمال العدد المحدد.");
+            await UploadPathsAsync(pages.ToArray(), manageBusy: false, confirm: false);
+        }
+        catch (Exception ex)
+        {
+            AddLog($"فشلت دفعة ADF ولم تُرفع الصفحات الجزئية: {ex.Message}");
+            MessageBox.Show(ex.Message, "فشل مسح دفعة ADF", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDirectory))
+                    Directory.Delete(tempDirectory, recursive: true);
+            }
+            catch (IOException ex)
+            {
+                AddLog($"تعذر حذف مجلد الصور المؤقتة: {ex.Message}");
             }
             SetBusy(false);
         }
