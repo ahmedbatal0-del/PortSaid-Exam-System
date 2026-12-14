@@ -1160,6 +1160,11 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
             "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
             (faculty_code, "كلية اختبار جلسات المسح"),
         ).fetchone()[0]
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"SCN-STU-{uuid.uuid4().hex[:10]}", "Synthetic Scanner Student", faculty_id),
+        ).fetchone()[0]
         user_id = connection.execute(
             """INSERT INTO users (username, password_hash, full_name, role)
                VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
@@ -1209,12 +1214,48 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
         assert listed.json()["count"] == 1
         assert listed.json()["items"][0]["id"] == session_id
 
+        issued = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers,
+            json={"student_id": str(student_id)},
+        )
+        assert issued.status_code == 201, issued.text
+        qr_code = Image.open(
+            io.BytesIO(base64.b64decode(issued.json()["qr_code_png_base64"]))
+        ).convert("RGB")
+        paper = Image.new("RGB", (1200, 1600), "white")
+        paper.paste(qr_code, (80, 80))
+        scan_buffer = io.BytesIO()
+        paper.save(scan_buffer, format="PNG")
+        scan = scan_buffer.getvalue()
+
+        accepted_upload = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            data={"scan_batch_id": session_id},
+            files={"file": ("session-scan.png", scan, "image/png")},
+        )
+        assert accepted_upload.status_code == 201, accepted_upload.text
+        assert accepted_upload.json()["status"] == "received"
+
+        duplicate_upload = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            data={"scan_batch_id": session_id},
+            files={"file": ("duplicate-scan.png", scan, "image/png")},
+        )
+        assert duplicate_upload.status_code == 409
+
         details = client.get(
             f"/api/v1/scan-sessions/{session_id}", headers=headers
         )
         assert details.status_code == 200, details.text
         assert details.json()["session"]["operator_id"] == str(user_id)
-        assert details.json()["sheet_count"] == 0
+        assert details.json()["sheet_count"] == 1
+        assert details.json()["session"]["total_pages"] == 2
+        assert details.json()["session"]["accepted_pages"] == 1
+        assert details.json()["session"]["rejected_pages"] == 1
+        assert details.json()["sheets"][0]["answer_sheet_id"] == issued.json()["answer_sheet_id"]
 
         completed = client.post(
             f"/api/v1/scan-sessions/{session_id}/complete", headers=headers
@@ -1243,7 +1284,7 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
         ).fetchall()
     assert stored == (
         "completed", "SCN-TEST-01", "Synthetic Scanner Model",
-        0, 0, 0, 0, stored[-1],
+        2, 1, 1, 0, stored[-1],
     )
     assert stored[-1] is not None
     assert [row[0] for row in audit_actions] == [
