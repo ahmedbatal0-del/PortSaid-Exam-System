@@ -1526,17 +1526,34 @@ def get_omr_review_queue(
                       qr.question_number, qr.predicted_answer, qr.confidence,
                       qr.result_status, qr.review_reason, qr.reviewed_answer,
                       qr.reviewed_by, qr.reviewed_at, qr.review_note,
+                      ev.decision AS last_review_decision,
+                      ev.previous_answer AS last_previous_answer,
+                      ev.new_answer AS last_new_answer,
+                      ev.created_at AS last_review_event_at,
+                      reviewer.full_name AS last_reviewer_name,
                       t.layout AS template_layout
                FROM omr_question_results qr
                JOIN omr_processing_runs r ON r.id=qr.run_id
                JOIN answer_sheets s ON s.id=r.answer_sheet_id
                JOIN answer_sheet_templates t ON t.id=r.template_id
-               WHERE s.exam_id=%s AND qr.result_status <> 'ANSWER' AND qr.reviewed_at IS NULL
+               LEFT JOIN LATERAL (
+                   SELECT e.decision, e.previous_answer, e.new_answer,
+                          e.created_at, e.reviewer_id
+                   FROM omr_review_events e
+                   WHERE e.question_result_id=qr.id
+                   ORDER BY e.created_at DESC, e.id DESC
+                   LIMIT 1
+               ) ev ON TRUE
+               LEFT JOIN users reviewer ON reviewer.id=ev.reviewer_id
+               WHERE s.exam_id=%s AND qr.result_status <> 'ANSWER'
                ORDER BY r.created_at, s.id, qr.question_number""",
             (exam_id,),
         )
         rows = cur.fetchall()
-    return {"exam_id": exam_id, "items": rows, "count": len(rows)}
+    pending_count = sum(1 for row in rows if row["reviewed_at"] is None)
+    reviewed_count = len(rows) - pending_count
+    return {"exam_id": exam_id, "items": rows, "count": len(rows),
+            "pending_count": pending_count, "reviewed_count": reviewed_count}
 
 
 @router.post("/omr-question-results/{result_id}/review")
