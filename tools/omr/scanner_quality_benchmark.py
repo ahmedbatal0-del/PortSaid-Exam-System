@@ -108,10 +108,13 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
     manifest_rows = read_csv(manifest_path)
     metrics_rows = read_csv(metrics_path)
     question_rows = read_csv(questions_path)
-    for row in metrics_rows:
-        missing = [field for field in METRIC_FIELDS if field not in row]
-        if missing:
-            raise ValueError(f"Scanner metrics missing columns: {missing}")
+    metric_headers = set(metrics_rows[0]) if metrics_rows else set()
+    missing = sorted(set(METRIC_FIELDS) - metric_headers)
+    extra = sorted(metric_headers - set(METRIC_FIELDS))
+    if missing or extra:
+        raise ValueError(
+            f"Scanner metrics columns invalid; missing={missing}, unexpected columns={extra}"
+        )
     if not metrics_rows:
         raise ValueError("Scanner metrics contains no rows")
     if not question_rows:
