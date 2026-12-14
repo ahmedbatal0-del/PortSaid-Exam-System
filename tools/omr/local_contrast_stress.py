@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 
-WIDTH, HEIGHT = 800, 1100
+WIDTH, HEIGHT = 800, 1600
 CENTERS_X = (160, 320, 480, 640)
 ROW_START, ROW_STEP = 90, 100
 RADIUS = 27
