@@ -18,7 +18,6 @@ internal static class WiaAdfBatchAcquisition
     private const int WiaIpsPages = 3096;
     private const int WiaFrontOnly = 0x00000020;
     private const int WiaTransferMsgEndOfTransfer = 3;
-    private static readonly Guid BmpFormatId = new("B96B3CAB-0728-11D3-9D7B-0000F81EF32E");
     private static readonly Guid FeederCategory = new("FE131934-F84C-42AD-8DA4-6129CDDD7288");
 
     /// <summary>
@@ -99,7 +98,7 @@ internal static class WiaAdfBatchAcquisition
                 dynamic feederProperties = feederPropertiesObject;
                 SetWiaIntegerProperty(feederProperties, WiaIpsDocumentHandlingSelect, WiaFrontOnly);
                 SetWiaIntegerProperty(feederProperties, WiaIpsPages, expectedPages);
-                SetWiaGuidProperty(feederProperties, WiaIpaFormat, BmpFormatId);
+                EnsureWiaGuidProperty(feederProperties, WiaIpaFormat, new Guid("B96B3CAB-0728-11D3-9D7B-0000F81EF32E"));
             }
             finally
             {
@@ -143,6 +142,7 @@ internal static class WiaAdfBatchAcquisition
             {
                 var bmpPath = temporaryBmpFiles[index];
                 var pngPath = Path.Combine(destinationDirectory, $"page-{index + 1:D4}.png");
+                EnsureBmpFile(bmpPath, index + 1);
                 using (var bitmap = new Bitmap(bmpPath))
                     bitmap.Save(pngPath, ImageFormat.Png);
 
@@ -204,26 +204,44 @@ internal static class WiaAdfBatchAcquisition
         }
     }
 
-    private static void SetWiaGuidProperty(dynamic properties, int propertyId, Guid value)
+    private static void EnsureWiaGuidProperty(dynamic properties, int propertyId, Guid expectedValue)
     {
         object? propertyObject = null;
         try
         {
             propertyObject = properties.Item(propertyId);
             dynamic property = propertyObject;
-            // WIA_IPA_FORMAT is VT_CLSID; pass a Guid value rather than a display string.
-            property.Value = value;
+            var rawValue = property.Value;
+            if (!TryReadGuid(rawValue, out var currentValue))
+                throw new InvalidOperationException(
+                    $"تعذر قراءة قيمة GUID لخاصية WIA رقم {propertyId}.");
+
+            if (currentValue != expectedValue)
+                throw new InvalidOperationException(
+                    $"صيغة الصورة الحالية للماسح ليست BMP (WIA property {propertyId}). أوقف البرنامج المسح بدلًا من حفظ بيانات بصيغة غير متوقعة.");
         }
         catch (COMException ex)
         {
             throw new InvalidOperationException(
-                $"تعذر ضبط صيغة BMP في خاصية WIA رقم {propertyId}. قد لا يعلن التعريف دعم هذه الصيغة.",
+                $"تعذر التحقق من صيغة BMP في خاصية WIA رقم {propertyId}.",
                 ex);
         }
         finally
         {
             ReleaseComObject(propertyObject);
         }
+    }
+
+    private static void EnsureBmpFile(string path, int pageNumber)
+    {
+        using var stream = File.OpenRead(path);
+        if (stream.Length < 14)
+            throw new InvalidDataException($"ملف BMP للصفحة {pageNumber} أقصر من الحد الأدنى.");
+
+        var signature = new byte[2];
+        if (stream.Read(signature, 0, signature.Length) != signature.Length ||
+            signature[0] != (byte)'B' || signature[1] != (byte)'M')
+            throw new InvalidDataException($"توقيع BMP غير صالح للصفحة {pageNumber}.");
     }
 
     private static bool TryReadGuid(object? value, out Guid guid)
