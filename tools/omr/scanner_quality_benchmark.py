@@ -26,6 +26,11 @@ METRIC_FIELDS = (
 )
 CAPTURE = {"RECEIVED", "REJECTED", "FAILED"}
 REGISTRATION = {"SUCCESS", "FAILED", "NOT_ATTEMPTED"}
+CONDITION_STRATA = (
+    "scanner_code", "scanner_model", "dpi", "color_mode", "file_format",
+    "compression", "pen_category", "mark_condition", "paper_condition",
+    "orientation_condition", "template_id", "template_version", "split",
+)
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -163,6 +168,15 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         item["scanner_model"] = meta["scanner_model"]
         by_scanner[(meta["scanner_code"], meta["scanner_model"])].append(item)
 
+    by_condition = defaultdict(list)
+    for sheet, metric in metric_by_sheet.items():
+        meta = manifest[sheet]
+        item = dict(metric)
+        for field in CONDITION_STRATA:
+            item[field] = meta[field]
+        key = tuple(meta[field] for field in CONDITION_STRATA)
+        by_condition[key].append(item)
+
     report = {
         "report_type": "FIELD_SCANNER_OPERATIONAL_BENCHMARK",
         "manifest_sheet_count": len(manifest_rows),
@@ -173,6 +187,8 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
             [q for q in question_rows if q["sheet_id"] in metric_by_sheet],
         ),
         "by_scanner": {},
+        "by_scanner_and_conditions": {},
+        "condition_dimensions": list(CONDITION_STRATA),
         "limitations": [
             "Only sheets with scanner metrics are included in scanner summaries.",
             "Question accuracy is against independent human marks, not the academic answer key.",
@@ -186,6 +202,12 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         sheet_ids = {r["sheet_id"] for r in items}
         related_questions = [q for q in question_rows if q["sheet_id"] in sheet_ids]
         report["by_scanner"][f"{code} | {model}"] = summarize(items, related_questions)
+
+    for key, items in sorted(by_condition.items()):
+        label = " | ".join(f"{field}={value}" for field, value in zip(CONDITION_STRATA, key))
+        sheet_ids = {r["sheet_id"] for r in items}
+        related_questions = [q for q in question_rows if q["sheet_id"] in sheet_ids]
+        report["by_scanner_and_conditions"][label] = summarize(items, related_questions)
 
     output.mkdir(parents=True, exist_ok=True)
     (output / "scanner_quality_benchmark.json").write_text(
@@ -212,6 +234,41 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
             writer.writerow({
                 "scanner_code": code, "scanner_model": model,
                 "sheet_count": metrics["sheet_count"],
+                "received_count": counts["RECEIVED"],
+                "rejected_count": counts["REJECTED"], "failed_count": counts["FAILED"],
+                "registration_attempt_count": metrics["registration_attempt_count"],
+                "registration_success_count": metrics["registration_success_count"],
+                "registration_success_rate": metrics["registration_success_rate"],
+                "processing_mean_ms": processing["mean"],
+                "processing_median_ms": processing["median"],
+                "processing_p95_ms": processing["p95_nearest_rank"],
+                "question_count": q["question_count"],
+                "scored_question_count": q["scored_question_count"],
+                "exact_match_count": q["exact_match_count"],
+                "exact_match_rate": q["exact_match_rate"],
+                "review_or_nonanswer_count": q["review_or_nonanswer_count"],
+                "review_or_nonanswer_rate": q["review_or_nonanswer_rate"],
+            })
+    with (output / "scanner_condition_benchmark.csv").open(
+        "w", encoding="utf-8-sig", newline=""
+    ) as stream:
+        fields = list(CONDITION_STRATA) + [
+            "sheet_count", "received_count", "rejected_count", "failed_count",
+            "registration_attempt_count", "registration_success_count",
+            "registration_success_rate", "processing_mean_ms",
+            "processing_median_ms", "processing_p95_ms", "question_count",
+            "scored_question_count", "exact_match_count", "exact_match_rate",
+            "review_or_nonanswer_count", "review_or_nonanswer_rate",
+        ]
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        for label, metrics in report["by_scanner_and_conditions"].items():
+            condition_values = dict(part.split("=", 1) for part in label.split(" | "))
+            counts = metrics["capture_status_counts"]
+            processing = metrics["processing_ms"]
+            q = metrics["question_validation"]
+            writer.writerow({
+                **condition_values, "sheet_count": metrics["sheet_count"],
                 "received_count": counts["RECEIVED"],
                 "rejected_count": counts["REJECTED"], "failed_count": counts["FAILED"],
                 "registration_attempt_count": metrics["registration_attempt_count"],
