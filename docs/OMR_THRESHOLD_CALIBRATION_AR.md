@@ -7,12 +7,14 @@
 - `dark_pixel_threshold`: حد شدة البكسل الذي يعد داكنًا.
 - `mark_ratio_min`: أقل نسبة بكسلات داكنة لاعتبار الاختيار مظللًا.
 - `min_margin`: أقل فارق بين أعلى اختيار وثاني أعلى اختيار قبل إصدار ANSWER بدل REVIEW.
+- `preprocessing`: مقارنة الصورة الأصلية grayscale بمسار CLAHE تجريبي؛ لا يتم اعتماد CLAHE تلقائيًا.
 
 القيم الافتراضية شبكة استكشافية فقط وليست قيمًا معتمدة:
 - dark threshold: 130, 150, 170, 190, 210, 230
 - mark ratio: 0.08, 0.12, 0.16, 0.20, 0.24, 0.28, 0.32
 - margin: 0.02, 0.04, 0.06, 0.08, 0.10, 0.12
-- إجمالي المرشحين الافتراضي: 252 تركيبة.
+- preprocessing: raw وCLAHE (clipLimit=2.0، tileGridSize=(8,8)) للمقارنة الاستكشافية.
+- إجمالي المرشحين الافتراضي: 504 تركيبة (252 لكل مسار معالجة).
 
 ## المدخلات المطلوبة
 1. Manifest صحيح وفق `validate_field_manifest.py` ويحتوي FIELD فقط، مع تقسيم CALIBRATION/TEST على مستوى `group_split_key`.
@@ -35,7 +37,7 @@ python -m tools.omr.calibrate_thresholds \
   --out /secure/university/calibration_report
 ```
 
-لتغيير شبكة المرشحين صراحة:
+لتغيير شبكة المرشحين صراحة، أو قصر المقارنة على الصورة الأصلية فقط:
 
 ```bash
 python -m tools.omr.calibrate_thresholds \
@@ -46,11 +48,12 @@ python -m tools.omr.calibrate_thresholds \
   --dark-thresholds 140,160,180,200 \
   --mark-ratios 0.10,0.15,0.20,0.25 \
   --margins 0.03,0.06,0.09 \
+  --preprocessing raw,clahe \
   --out /secure/university/calibration_report
 ```
 
 ## المخرجات
-- `calibration_candidate_grid.csv`: أداء كل تركيبة على مستوى السؤال والاختيار.
+- `calibration_candidate_grid.csv`: أداء كل تركيبة معالجة/عتبات على مستوى السؤال والاختيار.
 - `calibration_summary.json`: عدد الأوراق والأسئلة، نطاق الشبكة والقيود.
 
 المقاييس تتضمن question exact match، ومعدل الخطأ، ومعدل الإحالة إلى REVIEW، والحساسية والنوعية والدقة وF1 ومعدل الإيجابيات الكاذبة على مستوى الاختيار.
