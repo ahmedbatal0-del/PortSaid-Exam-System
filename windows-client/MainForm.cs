@@ -531,16 +531,13 @@ public sealed class MainForm : Form
         }
 
         if (manageBusy) SetBusy(true);
-        var accepted = 0;
-        var rejected = 0;
         try
         {
-            for (var index = 0; index < prepared.Count; index++)
-            {
-                var image = prepared[index];
-                var path = image.Path;
-                try
+            var result = await ScanBatchUploadPolicy.ExecuteAsync(
+                prepared,
+                async (image, index) =>
                 {
+                    var path = image.Path;
                     await using var stream = File.OpenRead(path);
                     using var multipart = new MultipartFormDataContent();
                     var fileContent = new StreamContent(stream);
@@ -550,23 +547,19 @@ public sealed class MainForm : Form
                     using var response = await _http.PostAsync(
                         $"api/v1/exams/{Uri.EscapeDataString(exam.Id)}/answer-sheets/intake", multipart);
                     if (!response.IsSuccessStatusCode) throw await ApiErrorAsync(response);
-                    accepted++;
                     AddLog($"[{index + 1}/{prepared.Count}] قُبلت الورقة: {Path.GetFileName(path)}");
-                }
-                catch (Exception ex)
-                {
-                    rejected++;
-                    AddLog($"[{index + 1}/{prepared.Count}] رُفضت {Path.GetFileName(path)}: {ex.Message}");
-                    if (stopOnFirstFailure)
-                    {
-                        AddLog("توقّف رفع دفعة ADF عند أول فشل؛ لن تُرسل الصفحات اللاحقة لتقليل احتمال اختلال تسلسل الأوراق.");
-                        break;
-                    }
-                }
+                },
+                stopOnFirstFailure);
+
+            foreach (var failure in result.Failures)
+            {
+                AddLog($"[{failure.Index + 1}/{prepared.Count}] رُفضت {Path.GetFileName(failure.Item.Path)}: {failure.Error.Message}");
             }
+            if (stopOnFirstFailure && result.RejectedCount > 0 && result.UnattemptedCount > 0)
+                AddLog("توقّف رفع دفعة ADF عند أول فشل؛ الصفحات اللاحقة لم تُرسل لتقليل احتمال اختلال تسلسل الأوراق.");
+
             await LoadSessionsAsync();
-            var unattempted = prepared.Count - accepted - rejected;
-            var summary = $"انتهت الدفعة. مقبول: {accepted}، مرفوض/فاشل: {rejected}، لم يُرسل: {unattempted}.";
+            var summary = $"انتهت الدفعة. مقبول: {result.AcceptedCount}، مرفوض/فاشل: {result.RejectedCount}، لم يُرسل: {result.UnattemptedCount}.";
             _status.Text = summary;
             AddLog(summary);
             MessageBox.Show(summary, "ملخص الاستقبال", MessageBoxButtons.OK, MessageBoxIcon.Information);
