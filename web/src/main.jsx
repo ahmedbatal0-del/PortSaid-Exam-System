@@ -114,7 +114,7 @@ function App() {
       .then(blob => { if (!cancelled) { objectUrl = URL.createObjectURL(blob); setScanPreviewUrl(objectUrl); } })
       .catch(error => { if (!cancelled) setNotice(error.message); });
     return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [selectedScan, token]);
+  }, [selectedScan, token, selectedReviewItem?.question_result_id]);
 
   async function addFaculty(event) {
     event.preventDefault();
