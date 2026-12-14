@@ -10,7 +10,8 @@
 - `sheet_id,question_no`: معرف الورقة ورقم السؤال.
 - `reference_status`: إحدى ANSWER أو BLANK أو MULTIPLE أو REVIEW.
 - `reference_answer`: الاختيار البشري إذا كانت الحالة ANSWER، وإلا يترك فارغًا.
-- `reference_marked_options`: الاختيارات التي قرأها المحكم، مفصولة بفاصلة منقوطة؛ فارغ في BLANK.\n- `option_labels`: جميع بدائل السؤال، مثل A;B;C;D، لتحديد true negatives وحساب النوعية.
+- `reference_marked_options`: الاختيارات التي قرأها المحكم، مفصولة بفاصلة منقوطة؛ فارغ في BLANK.
+- `option_labels`: جميع بدائل السؤال، مثل A;B;C;D، لتحديد true negatives وحساب النوعية.
 - `dataset_type`: SYNTHETIC أو FIELD.
 - `split` (اختياري): CALIBRATION أو TEST؛ يمنع البرنامج وضع أسئلة الورقة نفسها في أكثر من split.
 
