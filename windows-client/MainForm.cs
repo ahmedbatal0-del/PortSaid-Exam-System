@@ -26,6 +26,8 @@ public sealed class MainForm : Form
     private readonly Button _wiaButton = new() { Text = "مسح صورة واحدة من WIA", AutoSize = true, Enabled = false };
     private readonly Button _wiaAdfButton = new() { Text = "ADF (متوقف مؤقتًا)", AutoSize = true, Enabled = false };
     private readonly Button _cancelAdfButton = new() { Text = "إلغاء مسح ADF", AutoSize = true, Enabled = false };
+    private readonly ProgressBar _adfProgress = new() { Width = 240, Minimum = 0, Maximum = 100, Value = 0, Visible = false };
+    private readonly Label _adfProgressLabel = new() { AutoSize = true, Text = "جاهز", Visible = false };
     private CancellationTokenSource? _adfCancellation;
     private readonly Button _discoverScannersButton = new() { Text = "اكتشاف الماسحات وقدراتها", AutoSize = true, Enabled = false };
     private readonly Label _status = new() { AutoSize = true, Text = "غير متصل بالخادم" };
@@ -164,6 +166,8 @@ public sealed class MainForm : Form
         flow.Controls.Add(_wiaButton);
         flow.Controls.Add(_wiaAdfButton);
         flow.Controls.Add(_cancelAdfButton);
+        flow.Controls.Add(_adfProgress);
+        flow.Controls.Add(_adfProgressLabel);
         flow.Controls.Add(_discoverScannersButton);
         flow.Controls.Add(new Label
         {
@@ -494,6 +498,15 @@ public sealed class MainForm : Form
             return;
 
         var tempDirectory = Path.Combine(Path.GetTempPath(), $"portsaid-adf-{Guid.NewGuid():N}");
+        _adfProgress.Value = 0;
+        _adfProgress.Visible = true;
+        _adfProgressLabel.Visible = true;
+        _adfProgressLabel.Text = "تهيئة الماسح...";
+        var progress = new Progress<int>(percent =>
+        {
+            _adfProgress.Value = Math.Clamp(percent, 0, 100);
+            _adfProgressLabel.Text = $"تقدم نقل الصفحة الحالية: {_adfProgress.Value}%";
+        });
         using var cancellation = new CancellationTokenSource();
         _adfCancellation = cancellation;
         SetBusy(true);
@@ -501,7 +514,7 @@ public sealed class MainForm : Form
         {
             AddLog("بدأ مسح ADF على خيط STA مستقل؛ يمكن طلب الإلغاء من زر الإلغاء.");
             var pages = await WiaAdfAcquisitionRunner.AcquireAsync(
-                tempDirectory, expectedPages, cancellation.Token);
+                tempDirectory, expectedPages, cancellation.Token, progress);
 
             _adfCancellation = null;
             UpdateActions();
@@ -512,6 +525,8 @@ public sealed class MainForm : Form
                 return;
             }
 
+            _adfProgress.Value = 100;
+            _adfProgressLabel.Text = $"اكتمل المسح المحلي: {pages.Count} صفحة";
             AddLog($"اكتمل المسح المحلي: {pages.Count} صفحة. لم يبدأ الرفع قبل اكتمال العدد المحدد.");
             await UploadPathsAsync(pages.ToArray(), manageBusy: false, confirm: false, stopOnFirstFailure: true);
         }
@@ -523,8 +538,10 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            AddLog($"فشلت دفعة ADF ولم تُرفع الصفحات الجزئية: {ex.Message}");
-            MessageBox.Show(ex.Message, "فشل مسح دفعة ADF", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            var message = WiaErrorMessages.Describe(ex);
+            _adfProgressLabel.Text = "توقف المسح – راجع سجل التشغيل";
+            AddLog($"فشلت دفعة ADF ولم تُرفع الصفحات الجزئية: {message}");
+            MessageBox.Show(message, "فشل مسح دفعة ADF", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
