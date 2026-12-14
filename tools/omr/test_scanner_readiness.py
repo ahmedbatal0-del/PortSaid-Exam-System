@@ -47,15 +47,29 @@ class ScannerReadinessTests(unittest.TestCase):
 
     def test_meets_explicit_approved_criteria_but_does_not_authorize_production(self):
         result = evaluate_readiness(self.benchmark, self.policy)
-        self.assertEqual(result["overall_status"], "ALL_SCANNERS_MEET_PREAPPROVED_CRITERIA")
+        self.assertEqual(result["overall_status"], "TECHNICALLY_ELIGIBLE_FOR_REVIEW")
         self.assertEqual(result["authorization"], "NOT_GRANTED")
+
+    def test_missing_criteria_returns_not_assessed(self):
+        result = evaluate_readiness(self.benchmark, None)
+        self.assertEqual(result["overall_status"], "NOT_ASSESSED")
+        self.assertEqual(result["authorization"], "NOT_GRANTED")
+
+    def test_sample_below_minimum_returns_insufficient_evidence(self):
+        metrics = self.benchmark["by_scanner_and_split"]["SCN-01 | Scanner-X | TEST"]
+        metrics["manifest_sheet_count"] = 10
+        metrics["sheet_count"] = 10
+        metrics["metrics_sheet_count"] = 10
+        metrics["registration_attempt_count"] = 10
+        result = evaluate_readiness(self.benchmark, self.policy)
+        self.assertEqual(result["overall_status"], "INSUFFICIENT_EVIDENCE")
 
     def test_silent_misread_fails_zero_tolerance_policy(self):
         self.benchmark["by_scanner_and_split"]["SCN-01 | Scanner-X | TEST"][
             "question_validation"]["silent_misread_count"] = 1
         result = evaluate_readiness(self.benchmark, self.policy)
         self.assertEqual(result["scanner_results"][0]["status"],
-                         "DOES_NOT_MEET_PREAPPROVED_CRITERIA")
+                         "NOT_READY")
 
     def test_missing_test_data_fails_closed(self):
         self.benchmark["by_scanner_and_split"] = {}
