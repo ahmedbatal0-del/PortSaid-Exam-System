@@ -72,6 +72,17 @@ class ValidationCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("multiple splits", result.stderr)
 
+    def test_multiple_status_with_wrong_marked_options_is_not_exact_match(self):
+        refs = [{"sheet_id":"S1","question_no":"1","reference_status":"MULTIPLE",
+                 "reference_answer":"","reference_marked_options":"A;B",
+                 "option_labels":"A;B;C;D","dataset_type":"SYNTHETIC"}]
+        preds = [{"sheet_id":"S1","question_no":"1","predicted_answer":"","status":"MULTIPLE",
+                  "confidence":"0","marked_options":"A;C"}]
+        result, summary = self.run_cli(refs, preds)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(summary["datasets"]["SYNTHETIC"]["question_exact_matches"], 0)
+        self.assertEqual(summary["datasets"]["SYNTHETIC"]["question_exact_match_rate"], 0.0)
+
     def test_review_reference_not_in_exact_match_denominator(self):
         refs = [{"sheet_id":"S1","question_no":"1","reference_status":"REVIEW",
                  "reference_answer":"","reference_marked_options":"","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC"}]
