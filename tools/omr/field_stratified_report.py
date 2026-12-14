@@ -77,6 +77,9 @@ def summarize_group(rows: list[dict], repetitions: int, seed: int) -> dict:
     matched = sum(r["exact_match"] == "true" for r in scored)
     tp = fp = fn = tn = 0
     for row in rows:
+        # An ambiguous human reference cannot define TP/FP/FN/TN.
+        if row["reference_status"] == "REVIEW":
+            continue
         reference = {x for x in row["reference_marked_options"].split(";") if x}
         predicted = {x for x in row["predicted_marked_options"].split(";") if x}
         universe = {x for x in row["option_labels"].split(";") if x}
