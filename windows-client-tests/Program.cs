@@ -5,6 +5,9 @@ await ContinuePolicyAttemptsLaterPages();
 await SuccessfulBatchHasNoFailures();
 await EmptyBatchHasZeroCounts();
 await CancellationStopsImmediately();
+BmpValidationAcceptsValidHeader();
+BmpValidationRejectsShortFile();
+BmpValidationRejectsWrongSignature();
 Console.WriteLine("All ScanBatchUploadPolicy tests passed.");
 
 static async Task StopOnFirstFailureStopsLaterPages()
@@ -106,4 +109,44 @@ static async Task CancellationStopsImmediately()
 
     Assert(cancelled, "Cancellation must propagate to the caller.");
     Assert(attempted.SequenceEqual(new[] { "page-1", "page-2" }), "Cancellation must stop before subsequent pages.");
+}
+
+static void BmpValidationAcceptsValidHeader()
+{
+    var path = CreateTempBmp([0x42, 0x4D, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00]);
+    try { WiaBmpFileValidation.EnsureBmpFile(path, 1); }
+    finally { File.Delete(path); }
+}
+
+static void BmpValidationRejectsShortFile()
+{
+    var path = CreateTempBmp([0x42, 0x4D, 0x00]);
+    try
+    {
+        var rejected = false;
+        try { WiaBmpFileValidation.EnsureBmpFile(path, 2); }
+        catch (InvalidDataException) { rejected = true; }
+        Assert(rejected, "BMP validation must reject a file shorter than the minimum header.");
+    }
+    finally { File.Delete(path); }
+}
+
+static void BmpValidationRejectsWrongSignature()
+{
+    var path = CreateTempBmp([0x50, 0x4E, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    try
+    {
+        var rejected = false;
+        try { WiaBmpFileValidation.EnsureBmpFile(path, 3); }
+        catch (InvalidDataException) { rejected = true; }
+        Assert(rejected, "BMP validation must reject a non-BMP signature.");
+    }
+    finally { File.Delete(path); }
+}
+
+static string CreateTempBmp(byte[] bytes)
+{
+    var path = Path.Combine(Path.GetTempPath(), $"portsaid-bmp-test-{Guid.NewGuid():N}.bmp");
+    File.WriteAllBytes(path, bytes);
+    return path;
 }
