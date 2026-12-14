@@ -111,21 +111,21 @@ def analyze_image(image_path: Path, layout: dict[str, Any], sheet_id: str,
             "predicted_answer": "",
             "status": "REVIEW",
             "confidence": "0.0000",
-            "review_reason": registration_error,
+            "review_reason": registration_error,\n            "marked_options": "",
         } for question in layout["questions"]]
     for question in layout["questions"]:
         scores = {
             str(option): roi_ink_ratio(image, roi, dark_pixel_threshold)
             for option, roi in question["options"].items()
         }
-        status, answer, confidence = classify_scores(scores, mark_ratio_min, min_margin)
+        status, answer, confidence = classify_scores(scores, mark_ratio_min, min_margin)\n        marked_options = sorted(option for option, score in scores.items() if score >= mark_ratio_min)
         rows.append({
             "sheet_id": sheet_id,
             "question_no": str(question["question_no"]),
             "predicted_answer": answer,
             "status": status,
             "confidence": f"{confidence:.4f}",
-            "review_reason": "",
+            "review_reason": "",\n            "marked_options": ";".join(marked_options),
         })
     return rows
 
@@ -154,7 +154,7 @@ def main() -> int:
                          args.register, args.dpi, args.registered_out)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["sheet_id", "question_no", "predicted_answer", "status", "confidence", "review_reason"])
+        writer = csv.DictWriter(f, fieldnames=["sheet_id", "question_no", "predicted_answer", "status", "confidence", "review_reason", "marked_options"])
         writer.writeheader()
         writer.writerows(rows)
     print(f"Processed {len(rows)} questions. Output: {args.out}")
