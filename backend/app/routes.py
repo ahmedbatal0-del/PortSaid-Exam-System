@@ -1455,10 +1455,12 @@ def get_omr_review_queue(
             """SELECT qr.id AS question_result_id, qr.run_id, r.answer_sheet_id,
                       qr.question_number, qr.predicted_answer, qr.confidence,
                       qr.result_status, qr.review_reason, qr.reviewed_answer,
-                      qr.reviewed_by, qr.reviewed_at, qr.review_note
+                      qr.reviewed_by, qr.reviewed_at, qr.review_note,
+                      t.layout AS template_layout
                FROM omr_question_results qr
                JOIN omr_processing_runs r ON r.id=qr.run_id
                JOIN answer_sheets s ON s.id=r.answer_sheet_id
+               JOIN answer_sheet_templates t ON t.id=r.template_id
                WHERE s.exam_id=%s AND qr.result_status <> 'ANSWER' AND qr.reviewed_at IS NULL
                ORDER BY r.created_at, s.id, qr.question_number""",
             (exam_id,),
