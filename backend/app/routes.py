@@ -1379,6 +1379,65 @@ def create_persistent_omr_run(
         raise HTTPException(status_code=422, detail="OMR processing failed; the sheet requires human review") from exc
 
 
+
+@router.get("/exams/{exam_id}/received-answer-sheets")
+def list_received_answer_sheets(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT faculty_id FROM exams WHERE id=%s", (exam_id,))
+        exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+        cur.execute(
+            """SELECT s.id AS answer_sheet_id, s.status, s.received_at,
+                      st.student_code, st.full_name,
+                      latest.id AS latest_run_id, latest.processing_status AS latest_run_status
+               FROM answer_sheets s
+               JOIN students st ON st.id=s.student_id
+               LEFT JOIN LATERAL (
+                   SELECT id, processing_status FROM omr_processing_runs
+                   WHERE answer_sheet_id=s.id ORDER BY created_at DESC LIMIT 1
+               ) latest ON TRUE
+               WHERE s.exam_id=%s AND s.status='received'
+               ORDER BY st.student_code""",
+            (exam_id,),
+        )
+        rows = cur.fetchall()
+    return {"exam_id": exam_id, "items": rows, "count": len(rows)}
+
+
+@router.get("/answer-sheets/{sheet_id}/scan")
+def get_answer_sheet_scan(
+    sheet_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT s.image_storage_key, e.faculty_id
+               FROM answer_sheets s JOIN exams e ON e.id=s.exam_id
+               WHERE s.id=%s AND s.status='received'""",
+            (sheet_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Received scan not found")
+        enforce_faculty_scope(user, row["faculty_id"])
+    root = Path(settings.answer_sheet_storage_dir).resolve()
+    path = (root / row["image_storage_key"]).resolve()
+    if root not in path.parents or not path.is_file():
+        raise HTTPException(status_code=404, detail="Stored scan is unavailable")
+    suffix = path.suffix.lower()
+    media_type = "image/jpeg" if suffix in {".jpg", ".jpeg"} else "image/png"
+    return Response(
+        content=path.read_bytes(),
+        media_type=media_type,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.get("/exams/{exam_id}/omr-review-queue")
 def get_omr_review_queue(
     exam_id: UUID,
