@@ -10,9 +10,10 @@
 ينبغي أن يكون JSON موثقًا ومعتمدًا خارج المستودع، وأن يتضمن:
 - `criteria_id`, `approved_by`, `approval_reference`, `approved_at`.
 - `template_id` و`template_version` المطابقين تمامًا لبيانات الاختبار.
-- لكل ماسح: `scanner_code`, `scanner_model`, `min_test_sheets`, `min_scored_questions`, `max_silent_misreads`, `min_registration_success_rate`, `max_review_or_nonanswer_rate`، و`min_sheets_per_stratum`، و`required_strata` التي تحدد الأبعاد والقيم المطلوب تمثيلها في TEST.\n- يجب أن يحدد القرار الجامعي صراحةً الحد الأدنى للعينة داخل كل طبقة مطلوبة؛ الأداة لا تفترضه.
+- لكل ماسح: `scanner_code`, `scanner_model`, `min_test_sheets`, `min_scored_questions`, `max_silent_misreads`, `min_registration_success_rate`, `max_review_or_nonanswer_rate`.
+- `min_sheets_per_stratum` و`required_strata`: يحدد القرار الجامعي الأبعاد والقيم التي يجب تمثيلها في TEST والحد الأدنى للأوراق داخل كل طبقة. يمكن أن تكون `required_strata` كائنًا فارغًا فقط إذا قررت الجهة المختصة صراحةً عدم اشتراط طبقات إضافية.
 
-هذه الحقول لا تحمل قيمًا افتراضية في الكود؛ الجهة المعتمدة هي التي تحدد القيم. لا تضع بيانات اعتماد أو أسماء طلاب في الملف.
+تتحقق الأداة من اكتمال سجلات الماسحات مقابل جميع أوراق manifest، ولا تسمح بأن يؤدي غياب سجل ماسح إلى تقليل مقام العينة. هذه الحقول لا تحمل قيمًا افتراضية في الكود؛ الجهة المعتمدة هي التي تحدد القيم. لا تضع بيانات اعتماد أو أسماء طلاب في الملف.
 
 ## التشغيل
 بعد إنشاء benchmark من بيانات FIELD الحقيقية:
@@ -24,9 +25,12 @@ python -m tools.omr.scanner_readiness \
   --out /secure/location/scanner_readiness_assessment.json
 ```
 
-## تفسير النتيجة
-- `MEETS_PREAPPROVED_CRITERIA`: بيانات TEST لهذا الماسح حققت الشروط المحددة مسبقًا فقط.
-- `DOES_NOT_MEET_PREAPPROVED_CRITERIA`: شرط واحد على الأقل لم يتحقق أو بيانات TEST غير كافية.
-- `authorization` تظل دائمًا `NOT_GRANTED`.
+يمكن حذف `--criteria` إذا لم تصدر الجامعة معايير معتمدة؛ تكون النتيجة عندها `NOT_ASSESSED` ولا يصدر حكم جاهزية.
 
-حتى عند تحقيق المعايير، يلزم قرار اعتماد رسمي، واختبارات أمن وصلاحيات ونسخ احتياطي واستعادة، وتجربة تشغيل مراقبة ومراجعة بشرية. لا تستخدم بيانات SYNTHETIC لهذا التقييم، ولا تفتح TEST أثناء اختيار العتبات.
+## تفسير النتيجة
+- `NOT_ASSESSED`: لم تقدم معايير جامعية معتمدة.
+- `INSUFFICIENT_EVIDENCE`: العينة أو عدد الأسئلة أو اكتمال سجلات الماسح أو تغطية إحدى الطبقات المطلوبة غير كافٍ.
+- `NOT_READY`: الأدلة كافية، لكن معيارًا فنيًا واحدًا أو أكثر لم يتحقق.
+- `TECHNICALLY_ELIGIBLE_FOR_REVIEW`: جميع المعايير المسبقة تحققت؛ وهذه أهلية للانتقال إلى المراجعة البشرية والمؤسسية فقط، وليست اعتمادًا.
+
+تظل قيمة `authorization` دائمًا `NOT_GRANTED`. حتى عند تحقيق المعايير، يلزم قرار اعتماد رسمي، واختبارات أمن وصلاحيات ونسخ احتياطي واستعادة، وتجربة تشغيل مراقبة ومراجعة بشرية. لا تستخدم بيانات SYNTHETIC لهذا التقييم، ولا تفتح TEST أثناء اختيار العتبات.
