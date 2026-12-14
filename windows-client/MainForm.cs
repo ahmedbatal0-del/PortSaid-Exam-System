@@ -8,6 +8,8 @@ namespace PortSaid.ScannerClient;
 
 public sealed class MainForm : Form
 {
+    // Keep the file below the API's 11 MiB request-body limit, allowing room for multipart headers.
+    private const long MaxScanImageBytes = 10L * 1024 * 1024;
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(120) };
     private readonly TextBox _baseUrl = new() { Text = "http://localhost:8000", Width = 260 };
     private readonly TextBox _username = new() { Width = 150 };
@@ -441,6 +443,32 @@ public sealed class MainForm : Form
         }
     }
 
+    private static string ValidateScanImage(string path)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists) throw new FileNotFoundException("ملف الصورة غير موجود.", path);
+        if (info.Length < 8) throw new InvalidDataException("ملف الصورة أصغر من الحد الأدنى أو تالف.");
+        if (info.Length > MaxScanImageBytes)
+            throw new InvalidDataException($"حجم الصورة يتجاوز الحد الآمن للعميل (10 MiB): {info.Name}");
+
+        Span<byte> header = stackalloc byte[8];
+        using (var file = File.OpenRead(path))
+        {
+            var read = file.Read(header);
+            if (read < 3) throw new InvalidDataException("تعذر قراءة ترويسة الصورة.");
+        }
+
+        var extension = Path.GetExtension(path);
+        var isPng = header.SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+        var isJpeg = header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
+
+        if (isPng && extension.Equals(".png", StringComparison.OrdinalIgnoreCase)) return "image/png";
+        if (isJpeg && (extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))) return "image/jpeg";
+
+        throw new InvalidDataException("صيغة الصورة الفعلية لا تطابق امتداد الملف. المسموح PNG أو JPEG فقط.");
+    }
+
     private async Task UploadPathsAsync(string[] paths, bool manageBusy, bool confirm)
     {
         if (_examBox.SelectedItem is not ExamOption exam || _sessionBox.SelectedItem is not SessionOption session) return;
@@ -459,11 +487,11 @@ public sealed class MainForm : Form
                 var path = paths[index];
                 try
                 {
+                    var mediaType = ValidateScanImage(path);
                     await using var stream = File.OpenRead(path);
                     using var multipart = new MultipartFormDataContent();
                     var fileContent = new StreamContent(stream);
-                    fileContent.Headers.ContentType = new MediaTypeHeaderValue(
-                        Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg");
+                    fileContent.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
                     multipart.Add(fileContent, "file", Path.GetFileName(path));
                     multipart.Add(new StringContent(session.Id), "scan_batch_id");
                     using var response = await _http.PostAsync(
