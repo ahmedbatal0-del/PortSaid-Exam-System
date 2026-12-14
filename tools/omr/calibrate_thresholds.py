@@ -114,7 +114,8 @@ def score_candidate(question_features: list[dict], references: dict,
         status, answer, _heuristic = classify_scores(scores, mark_ratio, margin)
         marked = {name for name, value in scores.items() if value >= mark_ratio}
         counts[f"predicted_{status.lower()}"] += 1
-        review_total += int(status == "REVIEW")
+        # Production review queue includes every non-ANSWER outcome.
+        review_total += int(status != "ANSWER")
         is_determinate = ref["status"] != "REVIEW"
         if is_determinate:
             determinate += 1
@@ -142,8 +143,8 @@ def score_candidate(question_features: list[dict], references: dict,
         "question_exact_match_count": exact,
         "question_exact_match_rate": round(exact / determinate, 6) if determinate else None,
         "question_error_rate": round((determinate - exact) / determinate, 6) if determinate else None,
-        "review_count": review_total,
-        "review_rate": round(review_total / len(question_features), 6) if question_features else None,
+        "human_review_queue_count": review_total,
+        "human_review_queue_rate": round(review_total / len(question_features), 6) if question_features else None,
         "option_confusion": {"tp": tp, "fp": fp, "fn": fn, "tn": tn},
         "option_sensitivity": round(tp / (tp + fn), 6) if tp + fn else None,
         "option_specificity": round(tn / (tn + fp), 6) if tn + fp else None,
