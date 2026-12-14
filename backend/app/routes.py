@@ -27,6 +27,7 @@ from .config import settings
 from .pdf_templates import render_answer_sheet_pdf
 from .schemas import (
     OMRReviewDecision,
+    ScannerSessionCreate,
 
     AnswerKeyUpdate,
     AnswerSheetIdentityCreate,
@@ -139,6 +140,25 @@ def cleanup_upload_paths(*paths: Path | None) -> None:
                 path.unlink(missing_ok=True)
             except OSError:
                 logger.exception("Could not clean up an incomplete answer-sheet upload")
+
+
+
+def record_scan_batch_failure(scan_batch_id: UUID | None, *, failed: bool) -> None:
+    """Count a rejected or failed page only while its scanner session remains active."""
+    if scan_batch_id is None:
+        return
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """UPDATE scan_batches
+                   SET total_pages = total_pages + 1,
+                       rejected_pages = rejected_pages + %s,
+                       failed_pages = failed_pages + %s
+                   WHERE id = %s AND status = 'active'""",
+                (0 if failed else 1, 1 if failed else 0, scan_batch_id),
+            )
+    except Exception:
+        logger.exception("Could not record failed page for scanner session %s", scan_batch_id)
 
 
 def validate_answer_key(answer_key: dict[str, str], question_count: int) -> None:
@@ -1057,10 +1077,162 @@ def issue_answer_sheet_identity(
         ) from exc
 
 
+
+@router.post("/exams/{exam_id}/scan-sessions", status_code=201)
+def create_scanner_session(
+    exam_id: UUID,
+    payload: ScannerSessionCreate,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT faculty_id, status, answer_sheet_template_id
+               FROM exams WHERE id = %s FOR SHARE""",
+            (exam_id,),
+        )
+        exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+        if exam["status"] not in ("open", "closed"):
+            raise HTTPException(
+                status_code=409,
+                detail="Scanner sessions can only be opened for open or closed exams",
+            )
+        template_id = exam["answer_sheet_template_id"]
+        if template_id:
+            cur.execute(
+                "SELECT id FROM answer_sheet_templates WHERE id = %s AND status = 'approved'",
+                (template_id,),
+            )
+            if not cur.fetchone():
+                raise HTTPException(status_code=409, detail="The exam template is not approved")
+        cur.execute(
+            """INSERT INTO scan_batches
+                   (exam_id, operator_id, source_device, scanner_code, scanner_model,
+                    template_id, status, started_at)
+               VALUES (%s, %s, %s, %s, %s, %s, 'active', NOW())
+               RETURNING id, exam_id, operator_id, source_device, scanner_code,
+                         scanner_model, template_id, status, total_pages,
+                         accepted_pages, rejected_pages, failed_pages, started_at,
+                         completed_at""",
+            (exam_id, user["id"], payload.source_device, payload.scanner_code,
+             payload.scanner_model, template_id),
+        )
+        session = cur.fetchone()
+        cur.execute(
+            """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+               VALUES (%s, 'scanner_session.started', 'scan_batch', %s, %s)""",
+            (user["id"], session["id"], Jsonb({
+                "exam_id": str(exam_id),
+                "scanner_code": payload.scanner_code,
+                "scanner_model": payload.scanner_model,
+                "template_id": str(template_id) if template_id else None,
+            })),
+        )
+    return session
+
+
+@router.get("/exams/{exam_id}/scan-sessions")
+def list_scanner_sessions(
+    exam_id: UUID,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT faculty_id FROM exams WHERE id = %s", (exam_id,))
+        exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+        cur.execute(
+            """SELECT b.id, b.exam_id, b.scanner_code, b.scanner_model,
+                      b.source_device, b.template_id, b.status, b.total_pages,
+                      b.accepted_pages, b.rejected_pages, b.failed_pages,
+                      b.started_at, b.completed_at, b.operator_id,
+                      u.full_name AS operator_name
+               FROM scan_batches b
+               LEFT JOIN users u ON u.id = b.operator_id
+               WHERE b.exam_id = %s
+               ORDER BY b.started_at DESC, b.id DESC
+               LIMIT %s OFFSET %s""",
+            (exam_id, limit, offset),
+        )
+        items = cur.fetchall()
+        cur.execute("SELECT COUNT(*) AS count FROM scan_batches WHERE exam_id = %s", (exam_id,))
+        count = cur.fetchone()["count"]
+    return {"exam_id": exam_id, "items": items, "count": count, "limit": limit, "offset": offset}
+
+
+@router.get("/scan-sessions/{session_id}")
+def get_scanner_session(
+    session_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT b.*, e.faculty_id, u.full_name AS operator_name
+               FROM scan_batches b
+               JOIN exams e ON e.id = b.exam_id
+               LEFT JOIN users u ON u.id = b.operator_id
+               WHERE b.id = %s""",
+            (session_id,),
+        )
+        session = cur.fetchone()
+        if not session:
+            raise HTTPException(status_code=404, detail="Scanner session not found")
+        enforce_faculty_scope(user, session["faculty_id"])
+        cur.execute(
+            """SELECT id AS answer_sheet_id, status, form_serial, received_at
+               FROM answer_sheets WHERE scan_batch_id = %s
+               ORDER BY received_at NULLS LAST, id""",
+            (session_id,),
+        )
+        sheets = cur.fetchall()
+    session.pop("faculty_id", None)
+    return {"session": session, "sheets": sheets, "sheet_count": len(sheets)}
+
+
+@router.post("/scan-sessions/{session_id}/complete")
+def complete_scanner_session(
+    session_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT b.status, b.exam_id, e.faculty_id
+               FROM scan_batches b JOIN exams e ON e.id = b.exam_id
+               WHERE b.id = %s FOR UPDATE OF b""",
+            (session_id,),
+        )
+        session = cur.fetchone()
+        if not session:
+            raise HTTPException(status_code=404, detail="Scanner session not found")
+        enforce_faculty_scope(user, session["faculty_id"])
+        if session["status"] != "active":
+            raise HTTPException(status_code=409, detail="Only an active scanner session can be completed")
+        cur.execute(
+            """UPDATE scan_batches SET status = 'completed', completed_at = NOW()
+               WHERE id = %s
+               RETURNING id, exam_id, status, total_pages, accepted_pages,
+                         rejected_pages, failed_pages, started_at, completed_at""",
+            (session_id,),
+        )
+        result = cur.fetchone()
+        cur.execute(
+            """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+               VALUES (%s, 'scanner_session.completed', 'scan_batch', %s, %s)""",
+            (user["id"], session_id, Jsonb({"exam_id": str(session["exam_id"])})),
+        )
+    return result
+
+
 @router.post("/exams/{exam_id}/answer-sheets/intake", status_code=201)
 async def receive_answer_sheet(
     exam_id: UUID,
     file: UploadFile = File(...),
+    scan_batch_id: UUID | None = Form(default=None),
     user=Depends(
         require_roles(
             "super_admin", "university_admin", "faculty_admin", "exam_operator"
@@ -1076,16 +1248,34 @@ async def receive_answer_sheet(
         if not exam_scope:
             raise HTTPException(status_code=404, detail="Exam not found")
         enforce_faculty_scope(user, exam_scope["faculty_id"])
+        if scan_batch_id:
+            cur.execute(
+                """SELECT status, template_id FROM scan_batches
+                   WHERE id = %s AND exam_id = %s""",
+                (scan_batch_id, exam_id),
+            )
+            selected_session = cur.fetchone()
+            if not selected_session:
+                raise HTTPException(status_code=404, detail="Scanner session not found for this exam")
+            if selected_session["status"] != "active":
+                raise HTTPException(status_code=409, detail="Scanner session is not active")
 
     try:
-        content = await file.read(MAX_ANSWER_SHEET_BYTES + 1)
-    finally:
-        await file.close()
-    if len(content) > MAX_ANSWER_SHEET_BYTES:
-        raise HTTPException(
-            status_code=413, detail="Answer-sheet image exceeds the 10 MB limit"
-        )
-    sheet_id_text, token, image_format = read_identity_qr(content)
+        try:
+            content = await file.read(MAX_ANSWER_SHEET_BYTES + 1)
+        finally:
+            await file.close()
+        if len(content) > MAX_ANSWER_SHEET_BYTES:
+            raise HTTPException(
+                status_code=413, detail="Answer-sheet image exceeds the 10 MB limit"
+            )
+        sheet_id_text, token, image_format = read_identity_qr(content)
+    except HTTPException as exc:
+        record_scan_batch_failure(scan_batch_id, failed=exc.status_code >= 500)
+        raise
+    except Exception:
+        record_scan_batch_failure(scan_batch_id, failed=True)
+        raise
     token_hash = hashlib.sha256(token.encode("ascii")).digest()
     image_digest = hashlib.sha256(content).hexdigest()
     extension = "jpg" if image_format == "JPEG" else "png"
@@ -1124,6 +1314,17 @@ async def receive_answer_sheet(
                     status_code=409,
                     detail="Answer sheets can only be received for open or closed exams",
                 )
+            if scan_batch_id:
+                cur.execute(
+                    """SELECT status, template_id FROM scan_batches
+                       WHERE id = %s AND exam_id = %s FOR UPDATE""",
+                    (scan_batch_id, exam_id),
+                )
+                active_session = cur.fetchone()
+                if not active_session or active_session["status"] != "active":
+                    raise HTTPException(status_code=409, detail="Scanner session is no longer active")
+                if active_session["template_id"] and active_session["template_id"] != sheet.get("template_id"):
+                    raise HTTPException(status_code=409, detail="Scanner session template does not match the answer sheet")
             if sheet["status"] != "issued" or sheet["identity_token_hash"] is None:
                 raise HTTPException(
                     status_code=409,
@@ -1158,16 +1359,27 @@ async def receive_answer_sheet(
                 """UPDATE answer_sheets
                    SET image_storage_key = %s, image_sha256 = %s,
                        identity_verified_at = NOW(), received_at = NOW(),
-                       identity_token_hash = NULL, status = 'received'
+                       identity_token_hash = NULL, status = 'received',
+                       scan_batch_id = COALESCE(%s, scan_batch_id)
                    WHERE id = %s AND status = 'issued'
                    RETURNING id""",
-                (storage_key, image_digest, sheet_id_text),
+                (storage_key, image_digest, scan_batch_id, sheet_id_text),
             )
             if not cur.fetchone():
                 raise HTTPException(
                     status_code=409,
                     detail="This answer-sheet identity has already been used",
                 )
+            if scan_batch_id:
+                cur.execute(
+                    """UPDATE scan_batches
+                       SET total_pages = total_pages + 1,
+                           accepted_pages = accepted_pages + 1
+                       WHERE id = %s AND status = 'active'""",
+                    (scan_batch_id,),
+                )
+                if cur.rowcount != 1:
+                    raise HTTPException(status_code=409, detail="Scanner session is no longer active")
             cur.execute(
                 """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
                    VALUES (%s, %s, %s, %s, %s)""",
@@ -1180,6 +1392,7 @@ async def receive_answer_sheet(
                         {
                             "exam_id": str(exam_id),
                             "image_sha256": image_digest,
+                            "scan_batch_id": str(scan_batch_id) if scan_batch_id else None,
                         }
                     ),
                 ),
@@ -1192,11 +1405,13 @@ async def receive_answer_sheet(
             "identity_verified": True,
             "image_sha256": image_digest,
         }
-    except HTTPException:
+    except HTTPException as exc:
         cleanup_upload_paths(temporary_path, stored_path)
+        record_scan_batch_failure(scan_batch_id, failed=exc.status_code >= 500)
         raise
     except Exception as exc:
         cleanup_upload_paths(temporary_path, stored_path)
+        record_scan_batch_failure(scan_batch_id, failed=True)
         raise HTTPException(
             status_code=503, detail="Could not store answer sheet"
         ) from exc
