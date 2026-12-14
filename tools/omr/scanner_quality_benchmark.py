@@ -190,6 +190,13 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         "report_type": "FIELD_SCANNER_OPERATIONAL_BENCHMARK",
         "manifest_sheet_count": len(manifest_rows),
         "metrics_sheet_count": len(metrics_rows),
+        "template_scopes": sorted(
+            [{"template_id": template_id, "template_version": version}
+             for template_id, version in {
+                 (r["template_id"], str(r["template_version"])) for r in manifest_rows
+             }],
+            key=lambda item: (item["template_id"], item["template_version"]),
+        ),
         "sheets_without_metrics": sorted(set(manifest) - set(metric_by_sheet)),
         "overall_descriptive_only": summarize(
             list(metric_by_sheet.values()),
@@ -272,6 +279,8 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
                 "exact_match_rate": q["exact_match_rate"],
                 "review_or_nonanswer_count": q["review_or_nonanswer_count"],
                 "review_or_nonanswer_rate": q["review_or_nonanswer_rate"],
+                "silent_misread_count": q["silent_misread_count"],
+                "silent_misread_rate": q["silent_misread_rate"],
             })
     with (output / "scanner_split_benchmark.csv").open(
         "w", encoding="utf-8-sig", newline=""
@@ -284,6 +293,7 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
             "processing_median_ms", "processing_p95_ms", "question_count",
             "scored_question_count", "exact_match_count", "exact_match_rate",
             "review_or_nonanswer_count", "review_or_nonanswer_rate",
+            "silent_misread_count", "silent_misread_rate",
         ]
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
