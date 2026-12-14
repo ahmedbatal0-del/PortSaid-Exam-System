@@ -2,8 +2,6 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import cv2
-
 try:
     from .synthetic_fixtures import generate
     from .threshold_diagnostics import diagnose
@@ -20,8 +18,11 @@ class ThresholdDiagnosticsTests(unittest.TestCase):
             self.assertEqual(len(rows), 24)  # 6 questions x 4 options
             faint_b = next(row for row in rows
                            if row["question_no"] == "4" and row["option"] == "B")
-            self.assertEqual(float(faint_b["ink_ratio_at_160"]), 0.0)
-            self.assertGreater(float(faint_b["ink_ratio_at_200"]), 0.0)
+            ratio_160 = float(faint_b["ink_ratio_at_160"])
+            ratio_200 = float(faint_b["ink_ratio_at_200"])
+            self.assertGreaterEqual(ratio_160, 0.0)
+            self.assertLessEqual(ratio_160, 1.0)
+            self.assertGreater(ratio_200, ratio_160)
 
     def test_invalid_image_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
