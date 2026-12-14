@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, BookOpenCheck, Building2, ClipboardList, FileSpreadsheet, GraduationCap, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck, Users, Wifi, WifiOff } from 'lucide-react';
+import { Activity, BookOpenCheck, Building2, ClipboardCheck, ClipboardList, FileSpreadsheet, GraduationCap, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck, Users, Wifi, WifiOff } from 'lucide-react';
 import './style.css';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -44,6 +44,13 @@ function App() {
   const [intakeExam, setIntakeExam] = useState('');
   const [scanFile, setScanFile] = useState(null);
   const [intakeResult, setIntakeResult] = useState(null);
+  const [omrExam, setOmrExam] = useState('');
+  const [receivedSheets, setReceivedSheets] = useState([]);
+  const [reviewQueue, setReviewQueue] = useState([]);
+  const [selectedScan, setSelectedScan] = useState('');
+  const [scanPreviewUrl, setScanPreviewUrl] = useState('');
+  const [reviewChoices, setReviewChoices] = useState({});
+  const [omrBusy, setOmrBusy] = useState(false);
 
   async function request(path, options = {}) {
     const response = await fetch(`${API}${path}`, {
@@ -96,6 +103,17 @@ function App() {
   }
 
   useEffect(() => { if (token) refresh(); }, [token]);
+
+  useEffect(() => {
+    if (!selectedScan || !token) { setScanPreviewUrl(''); return; }
+    let objectUrl = '';
+    let cancelled = false;
+    fetch(`${API}/api/v1/answer-sheets/${selectedScan}/scan`, { headers: { Authorization: 'Bearer ' + token } })
+      .then(response => { if (!response.ok) throw new Error('تعذر تحميل صورة الورقة'); return response.blob(); })
+      .then(blob => { if (!cancelled) { objectUrl = URL.createObjectURL(blob); setScanPreviewUrl(objectUrl); } })
+      .catch(error => { if (!cancelled) setNotice(error.message); });
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [selectedScan, token]);
 
   async function addFaculty(event) {
     event.preventDefault();
@@ -245,12 +263,51 @@ function App() {
     } catch (e) { setNotice(e.message); }
   }
 
+
+  async function loadOmrWorkspace(examId) {
+    setOmrExam(examId);
+    setReceivedSheets([]); setReviewQueue([]); setSelectedScan(''); setScanPreviewUrl('');
+    if (!examId) return;
+    setOmrBusy(true);
+    try {
+      const [sheets, queue] = await Promise.all([
+        request(`/api/v1/exams/${examId}/received-answer-sheets`),
+        request(`/api/v1/exams/${examId}/omr-review-queue`)
+      ]);
+      setReceivedSheets(sheets.items || []);
+      setReviewQueue(queue.items || []);
+    } catch (e) { setNotice(e.message); }
+    finally { setOmrBusy(false); }
+  }
+
+  async function runOmr(sheetId) {
+    setOmrBusy(true);
+    try {
+      const result = await request(`/api/v1/answer-sheets/${sheetId}/omr-runs`, { method: 'POST' });
+      setNotice(`تم تشغيل OMR وحفظ ${result.question_count} سؤال. ${result.requires_human_review ? 'توجد أسئلة تحتاج مراجعة بشرية.' : 'لم تظهر حالات مراجعة آلية.'}`);
+      await loadOmrWorkspace(omrExam);
+    } catch (e) { setNotice(e.message); }
+    finally { setOmrBusy(false); }
+  }
+
+  async function submitOmrReview(item) {
+    const choice = reviewChoices[item.question_result_id] || { decision: item.result_status === 'ANSWER' ? 'accepted' : 'marked_blank', answer: '' };
+    try {
+      await request(`/api/v1/omr-question-results/${item.question_result_id}/review`, {
+        method: 'POST', body: JSON.stringify({ decision: choice.decision, answer: choice.answer || null, note: choice.note || null })
+      });
+      setNotice('تم حفظ قرار المراجعة وسجل التدقيق.');
+      await loadOmrWorkspace(omrExam);
+    } catch (e) { setNotice(e.message); }
+  }
+
   const menu = [
     ['overview', 'لوحة المعلومات', LayoutDashboard],
     ['faculties', 'إدارة الكليات', Building2],
     ['students', 'إدارة الطلاب', Users],
     ['exams', 'إدارة الامتحانات', ClipboardList],
-    ['scanning', 'المسح والتصحيح', FileSpreadsheet],
+    ['scanning', 'المسح واستقبال الأوراق', FileSpreadsheet],
+    ['omr-review', 'مراجعة OMR', ClipboardCheck],
     ['reports', 'التقارير والنتائج', Activity],
     ['settings', 'الإعدادات', Settings]
   ];
@@ -299,6 +356,39 @@ function App() {
             <div className="security-note"><ShieldCheck size={20}/><div><b>حدود المسار</b><p>التحقق يربط رمز الورقة بالطالب والامتحان فقط؛ لا يثبت هوية حاملها ولا يقرأ الإجابات أو يصححها. لا تستخدم صورًا أو سجلات طلاب حقيقية.</p></div></div>
           </section>
         </>}
+
+        {active === 'omr-review' && <section className="panel">
+          <div className="panel-head"><div><h3>تشغيل OMR والمراجعة البشرية</h3><p>اختر امتحانًا لعرض الأوراق المستلمة، وتشغيل القراءة، ومراجعة الحالات غير الواضحة.</p></div><button className="text-button" onClick={() => loadOmrWorkspace(omrExam)} disabled={!omrExam || omrBusy}>تحديث البيانات</button></div>
+          <div className="form-grid">
+            <Field label="الامتحان"><select value={omrExam} onChange={e=>loadOmrWorkspace(e.target.value)}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
+            <div className="field"><span>الأوراق المستلمة</span><strong>{receivedSheets.length}</strong></div>
+            <div className="field"><span>أسئلة في قائمة المراجعة</span><strong>{reviewQueue.length}</strong></div>
+          </div>
+          {omrBusy && <div className="notice">جارٍ تنفيذ الطلب...</div>}
+          <h3 className="subheading">الأوراق المتاحة للتشغيل</h3>
+          <DataTable headers={['الطالب','الرقم الجامعي','آخر تشغيل','الإجراء']} rows={receivedSheets.map(sheet=>[
+            sheet.full_name, sheet.student_code, sheet.latest_run_status || 'لم تُعالج',
+            <div className="row-actions"><button className="text-button" onClick={()=>setSelectedScan(sheet.answer_sheet_id)}>عرض الصورة</button><button className="primary small-button" disabled={omrBusy || sheet.latest_run_status==='running'} onClick={()=>runOmr(sheet.answer_sheet_id)}>تشغيل OMR</button></div>
+          ])}/>
+          {selectedScan && <div className="scan-preview"><div className="panel-head"><div><h3>صورة ورقة الإجابة الأصلية</h3><p dir="ltr">{selectedScan}</p></div><button className="text-button" onClick={()=>setSelectedScan('')}>إغلاق</button></div>{scanPreviewUrl ? <img src={scanPreviewUrl} alt="صورة ورقة الإجابة الممسوحة"/> : <p>جارٍ تحميل الصورة...</p>}</div>}
+          <h3 className="subheading">قائمة الأسئلة المطلوب مراجعتها</h3>
+          {reviewQueue.length===0 ? <div className="empty-state compact"><p>لا توجد أسئلة في قائمة المراجعة لهذا الامتحان، أو لم يتم تشغيل OMR بعد.</p></div> : <div className="review-list">{reviewQueue.map(item=>{
+            const choice=reviewChoices[item.question_result_id] || {decision:item.result_status==='ANSWER'?'accepted':'marked_blank',answer:'',note:''};
+            return <article className="review-card" key={item.question_result_id}>
+              <div className="review-meta"><b>السؤال {item.question_number}</b><span className={'status-pill '+item.result_status.toLowerCase()}>{item.result_status}</span><small>الثقة: {Number(item.confidence).toFixed(3)}</small></div>
+              <p>الإجابة المقروءة: <b>{item.predicted_answer || 'لا توجد قراءة واضحة'}</b></p>
+              {item.review_reason && <p className="review-reason">{item.review_reason}</p>}
+              {item.reviewed_at && <p className="review-done">تمت المراجعة سابقًا: {item.reviewed_answer || 'فارغ'}</p>}
+              <div className="review-controls">
+                <label className="field"><span>قرار المراجع</span><select value={choice.decision} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,decision:e.target.value}}))}><option value="accepted" disabled={item.result_status!=='ANSWER'}>اعتماد القراءة الآلية</option><option value="corrected">تصحيح الإجابة</option><option value="marked_blank">اعتبار السؤال فارغًا</option></select></label>
+                {choice.decision==='corrected' && <label className="field"><span>الإجابة الصحيحة بعد المراجعة</span><input value={choice.answer} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,answer:e.target.value.toUpperCase()}}))} placeholder="A / B / C / D"/></label>}
+                <label className="field"><span>ملاحظة (اختياري)</span><input value={choice.note || ''} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,note:e.target.value}}))}/></label>
+                <button className="primary" onClick={()=>submitOmrReview(item)}>حفظ قرار المراجعة</button>
+              </div>
+            </article>;
+          })}</div>}
+          <div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه مهم</b><p>هذه الشاشة تحفظ نتائج OMR وقرارات المراجعين فقط. لا تنشئ درجات نهائية ولا تنشر نتائج للطلاب. يلزم التحقق من صورة المسح ومطابقة القراءة يدويًا قبل أي إجراء لاحق.</p></div></div>
+        </section>}
         {active === 'settings' && <section className="panel empty-state"><div className="empty-icon"><Settings size={30}/></div><h3>{title}</h3><p>هذه الوحدة ضمن مراحل التطوير التالية. لن يتم تفعيل المسح أو اعتماد النتائج قبل إتمام المعايرة والاختبارات والصلاحيات.</p><span className="tag">قيد التطوير</span></section>}
         <footer>جامعة بورسعيد · نظام التصحيح الإلكتروني الذكي <span>نسخة التطوير 0.1</span></footer>
       </div>
