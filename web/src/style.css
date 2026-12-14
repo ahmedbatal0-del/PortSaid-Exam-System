@@ -30,3 +30,16 @@
 .scan-zoom-layer{position:relative;width:fit-content;max-width:100%;line-height:0;transform:scale(var(--scan-zoom,1));transform-origin:var(--scan-origin,50% 50%);transition:transform .18s ease}
 .scan-zoom-layer>img{display:block;width:auto;height:auto;max-width:min(100%,900px);max-height:660px;object-fit:contain;background:#fff}
 .scan-zoom-layer .roi-overlay{position:absolute;inset:0;pointer-events:none}
+
+.review-history-list{display:grid;gap:12px;margin:12px 0 22px}
+.review-history-card{border:1px solid var(--line,#dce3e8);border-radius:12px;padding:14px;background:var(--surface,#fff)}
+.review-history-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.history-changed,.history-same{font-size:12px;font-weight:700;padding:4px 9px;border-radius:20px}
+.history-changed{color:#9a4b12;background:#fff2df}
+.history-same{color:#176b48;background:#e8f6ee}
+.review-comparison{display:flex;align-items:center;gap:14px;margin:13px 0}
+.review-comparison>div{display:grid;gap:4px;min-width:72px}
+.review-comparison small,.history-decision,.history-note{font-size:12px;color:var(--muted,#667788)}
+.review-comparison strong{font-size:20px;letter-spacing:.02em}
+.comparison-arrow{color:var(--muted,#667788);font-size:18px}
+.history-decision,.history-note{margin:6px 0}
