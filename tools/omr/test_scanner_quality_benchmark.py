@@ -1,0 +1,112 @@
+from pathlib import Path
+import csv
+import tempfile
+import unittest
+
+try:
+    from .scanner_quality_benchmark import METRIC_FIELDS, build_benchmark
+    from .validate_field_manifest import FIELDS
+except ImportError:
+    from scanner_quality_benchmark import METRIC_FIELDS, build_benchmark
+    from validate_field_manifest import FIELDS
+
+
+def manifest_row(sheet, group, scanner="SCN-01", model="Scanner-X"):
+    return {
+        "sheet_id": sheet, "group_split_key": group,
+        "template_id": "PSU-OMR-A4", "template_version": "1",
+        "scanner_code": scanner, "scanner_model": model,
+        "dpi": "300", "color_mode": "grayscale", "file_format": "PNG",
+        "compression": "lossless", "pen_category": "blue_ballpoint",
+        "mark_condition": "clear_mark", "paper_condition": "clean",
+        "orientation_condition": "normal", "dataset_type": "FIELD",
+        "split": "CALIBRATION",
+    }
+
+
+def metric_row(sheet, status="RECEIVED", registration="SUCCESS", reason=""):
+    return {
+        "sheet_id": sheet, "capture_status": status,
+        "registration_status": registration,
+        "registration_failure_reason": reason,
+        "processing_ms": "450", "output_image_width": "2480",
+        "output_image_height": "3508", "detected_fiducials": "4",
+    }
+
+
+def question_row(sheet, q=1, exact="true"):
+    return {
+        "dataset_type": "FIELD", "sheet_id": sheet, "question_no": str(q),
+        "reference_status": "ANSWER", "reference_answer": "A",
+        "reference_marked_options": "A", "option_labels": "A;B;C;D",
+        "predicted_status": "ANSWER", "predicted_answer": "A",
+        "predicted_marked_options": "A", "exact_match": exact,
+        "confidence_heuristic": "0.91",
+    }
+
+
+def write_csv(path, rows, fields):
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+class ScannerQualityBenchmarkTests(unittest.TestCase):
+    def test_benchmark_groups_by_scanner_and_reports_operational_metrics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, metrics, questions = (
+                root / "manifest.csv", root / "metrics.csv", root / "questions.csv"
+            )
+            write_csv(manifest, [
+                manifest_row("FIELD-001", "GROUP-001", "SCN-01", "Scanner-X"),
+                manifest_row("FIELD-002", "GROUP-002", "SCN-02", "Scanner-Y"),
+            ], FIELDS)
+            write_csv(metrics, [
+                metric_row("FIELD-001"),
+                metric_row("FIELD-002", "REJECTED", "FAILED", "fiducial_not_found"),
+            ], METRIC_FIELDS)
+            qrows = [question_row("FIELD-001"), question_row("FIELD-002", exact="false")]
+            write_csv(questions, qrows, list(qrows[0]))
+            report = build_benchmark(manifest, metrics, questions, root / "out")
+            self.assertEqual(report["report_type"], "FIELD_SCANNER_OPERATIONAL_BENCHMARK")
+            self.assertEqual(len(report["by_scanner"]), 2)
+            first = report["by_scanner"]["SCN-01 | Scanner-X"]
+            self.assertEqual(first["registration_success_rate"], 1.0)
+            self.assertEqual(first["question_validation"]["exact_match_rate"], 1.0)
+            second = report["by_scanner"]["SCN-02 | Scanner-Y"]
+            self.assertEqual(second["registration_failure_reasons"]["fiducial_not_found"], 1)
+            self.assertTrue((root / "out" / "scanner_quality_benchmark.json").exists())
+            self.assertTrue((root / "out" / "scanner_quality_benchmark.csv").exists())
+
+    def test_rejects_failed_registration_without_reason(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, metrics, questions = (
+                root / "manifest.csv", root / "metrics.csv", root / "questions.csv"
+            )
+            write_csv(manifest, [manifest_row("FIELD-001", "GROUP-001")], FIELDS)
+            write_csv(metrics, [metric_row("FIELD-001", registration="FAILED")], METRIC_FIELDS)
+            q = [question_row("FIELD-001")]
+            write_csv(questions, q, list(q[0]))
+            with self.assertRaisesRegex(ValueError, "requires reason"):
+                build_benchmark(manifest, metrics, questions, root / "out")
+
+    def test_rejects_unexpected_identity_columns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, metrics, questions = (
+                root / "manifest.csv", root / "metrics.csv", root / "questions.csv"
+            )
+            write_csv(manifest, [manifest_row("FIELD-001", "GROUP-001")], FIELDS)
+            write_csv(metrics, [metric_row("FIELD-001")],
+                      list(METRIC_FIELDS) + ["student_name"])
+            q = [question_row("FIELD-001")]
+            write_csv(questions, q, list(q[0]))
+            with self.assertRaisesRegex(ValueError, "unexpected columns"):
+                build_benchmark(manifest, metrics, questions, root / "out")
+
+
+if __name__ == "__main__":
+    unittest.main()
