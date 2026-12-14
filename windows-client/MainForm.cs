@@ -372,7 +372,7 @@ public sealed class MainForm : Form
             CheckFileExists = true
         };
         if (picker.ShowDialog(this) != DialogResult.OK || picker.FileNames.Length == 0) return;
-        await UploadPathsAsync(picker.FileNames, manageBusy: true);
+        await UploadPathsAsync(picker.FileNames, manageBusy: true, confirm: true);
     }
 
     private async Task ScanFromWiaAsync()
@@ -420,7 +420,7 @@ public sealed class MainForm : Form
             }
 
             AddLog("تم التقاط الصورة عبر WIA؛ جارٍ إرسالها إلى جلسة المسح المحددة.");
-            await UploadPathsAsync([temporaryImagePath], manageBusy: false);
+            await UploadPathsAsync([temporaryImagePath], manageBusy: false, confirm: false);
         }
         catch (Exception ex)
         {
@@ -438,11 +438,11 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task UploadPathsAsync(string[] paths, bool manageBusy)
+    private async Task UploadPathsAsync(string[] paths, bool manageBusy, bool confirm)
     {
         if (_examBox.SelectedItem is not ExamOption exam || _sessionBox.SelectedItem is not SessionOption session) return;
         if (paths.Length == 0) return;
-        if (MessageBox.Show(
+        if (confirm && MessageBox.Show(
             $"سيتم إرسال {paths.Length} صورة بالتتابع إلى الخادم. يجب أن تحمل كل صورة QR صالحًا غير مستخدم. متابعة؟",
             "تأكيد استقبال الأوراق", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
