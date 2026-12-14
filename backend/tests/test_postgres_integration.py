@@ -733,10 +733,11 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
         scan_buffer = io.BytesIO()
         paper.save(scan_buffer, format="PNG")
         scan = scan_buffer.getvalue()
+        # Authorization must run before QR decoding, even for malformed uploads.
         forbidden_upload = client.post(
             f"/api/v1/exams/{exam_id}/answer-sheets/intake",
             headers=scoped_headers,
-            files={"file": ("scan.png", scan, "image/png")},
+            files={"file": ("malformed.png", b"not an image", "image/png")},
         )
         assert forbidden_upload.status_code == 403
         assert list(tmp_path.rglob("*")) == []
