@@ -1380,6 +1380,12 @@ async def receive_answer_sheet(
                 )
                 if cur.rowcount != 1:
                     raise HTTPException(status_code=409, detail="Scanner session is no longer active")
+            audit_details = {
+                "exam_id": str(exam_id),
+                "image_sha256": image_digest,
+            }
+            if scan_batch_id:
+                audit_details["scan_batch_id"] = str(scan_batch_id)
             cur.execute(
                 """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
                    VALUES (%s, %s, %s, %s, %s)""",
@@ -1388,13 +1394,7 @@ async def receive_answer_sheet(
                     "answer_sheet.received",
                     "answer_sheet",
                     sheet_id_text,
-                    Jsonb(
-                        {
-                            "exam_id": str(exam_id),
-                            "image_sha256": image_digest,
-                            "scan_batch_id": str(scan_batch_id) if scan_batch_id else None,
-                        }
-                    ),
+                    Jsonb(audit_details),
                 ),
             )
         stored_path = None
