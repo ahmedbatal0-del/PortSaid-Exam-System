@@ -63,8 +63,8 @@ internal static class WiaAdfBatchAcquisition
                     dynamic properties = propertiesObject;
                     categoryPropertyObject = properties.Item(WiaIpaItemCategory);
                     dynamic categoryProperty = categoryPropertyObject;
-                    var categoryValue = categoryProperty.Value;
-                    if (TryReadGuid(categoryValue, out var category) && category == FeederCategory)
+                    object? categoryValue = categoryProperty.Value;
+                    if (TryReadGuid(categoryValue, out Guid category) && category == FeederCategory)
                     {
                         feederItemObject = candidateObject;
                         candidateObject = null; // ownership retained until transfer completes
