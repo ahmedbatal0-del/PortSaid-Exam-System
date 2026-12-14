@@ -37,6 +37,15 @@ jobs:
       - run: python -m pip install -r backend/requirements-dev.txt
       - run: python -m pytest backend/tests
       - run: python -m unittest discover -s tools/omr -p "test_*.py"
+      - name: Generate synthetic OMR validation report
+        run: python tools/omr/synthetic_fixtures.py --out reports/omr/synthetic-mixed
+      - name: Upload synthetic OMR validation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: omr-synthetic-validation
+          path: reports/omr/synthetic-mixed/
+          if-no-files-found: error
+          retention-days: 14
   web:
     runs-on: ubuntu-latest
     steps:
