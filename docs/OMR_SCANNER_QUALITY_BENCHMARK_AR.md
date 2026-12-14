@@ -41,7 +41,7 @@ python -m tools.omr.scanner_quality_benchmark \
 ينتج:
 - `scanner_quality_benchmark.json`
 - `scanner_quality_benchmark.csv`
-- `scanner_split_benchmark.csv`: فصل أداء كل ماسح داخل CALIBRATION وTEST في صفوف مستقلة، دون دمجهما في معدل واحد.
+- `scanner_split_benchmark.csv`: فصل أداء كل ماسح داخل CALIBRATION وTEST في صفوف مستقلة، دون دمجهما في معدل واحد.\n- يتضمن JSON أيضًا `by_split` على مستوى جميع الماسحات، بينما `overall_descriptive_only` تجميعي وصفي فقط ولا يستخدم للمقارنة النهائية أو ضبط العتبات.
 - `scanner_condition_benchmark.csv`: تفصيل المقارنة حسب الماسح وإعدادات DPI واللون والصيغة والضغط وفئة القلم وحالة العلامة والورق والاتجاه وإصدار القالب.
 
 ## المؤشرات
