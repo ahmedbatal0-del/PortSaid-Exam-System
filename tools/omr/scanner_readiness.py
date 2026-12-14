@@ -135,7 +135,7 @@ def evaluate_readiness(benchmark: dict, policy: dict | None) -> dict:
             "registration_success_rate", "silent_misread_count",
             "review_or_nonanswer_rate",
         }
-        insufficient = any(
+        insufficient = metrics is None or any(
             c["criterion"] in evidence_checks and (
                 c["observed"] is None
                 or (c["criterion"] == "all_manifest_sheets_have_metrics" and c["observed"] != 0)
