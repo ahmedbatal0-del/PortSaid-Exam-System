@@ -1460,6 +1460,17 @@ def review_omr_question(
                 (result_id, user["id"], previous, answer, decision, payload.note),
             )
             cur.execute(
+                """SELECT COUNT(*) AS remaining FROM omr_question_results
+                   WHERE run_id=%s AND result_status <> 'ANSWER' AND reviewed_at IS NULL""",
+                (row["run_id"],),
+            )
+            if cur.fetchone()["remaining"] == 0:
+                cur.execute(
+                    """UPDATE omr_processing_runs SET processing_status='completed'
+                       WHERE id=%s AND processing_status='review_required'""",
+                    (row["run_id"],),
+                )
+            cur.execute(
                 """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
                    VALUES (%s,'omr.question.reviewed','omr_question_result',%s,%s)""",
                 (user["id"], result_id, Jsonb({
