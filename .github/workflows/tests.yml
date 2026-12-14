@@ -86,3 +86,15 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+
+  windows-client:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Restore Windows client
+        run: dotnet restore windows-client/PortSaid.ScannerClient.csproj
+      - name: Build Windows client
+        run: dotnet build windows-client/PortSaid.ScannerClient.csproj --configuration Release --no-restore
