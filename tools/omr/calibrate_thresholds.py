@@ -108,14 +108,15 @@ def load_references(path: Path, calibration_sheets: set[str]) -> dict:
 
 
 def score_candidate(question_features: list[dict], references: dict,
-                    dark_threshold: int, mark_ratio: float, margin: float) -> dict:
+                    preprocessing: str, dark_threshold: int,
+                    mark_ratio: float, margin: float) -> dict:
     counts = Counter()
     option = Counter()
     exact_total = exact = determinate = review_total = 0
     for item in question_features:
         key = (item["sheet_id"], item["question_no"])
         ref = references[key]
-        scores = item["ratios"][dark_threshold]
+        scores = item["ratios"][(preprocessing, dark_threshold)]
         status, answer, _heuristic = classify_scores(scores, mark_ratio, margin)
         marked = {name for name, value in scores.items() if value >= mark_ratio}
         counts[f"predicted_{status.lower()}"] += 1
@@ -140,6 +141,7 @@ def score_candidate(question_features: list[dict], references: dict,
                 option["tn"] += int(not truth and not guess)
     tp, fp, fn, tn = (option[k] for k in ("tp", "fp", "fn", "tn"))
     return {
+        "preprocessing": preprocessing,
         "dark_pixel_threshold": dark_threshold,
         "mark_ratio_min": mark_ratio,
         "min_margin": margin,
@@ -161,7 +163,8 @@ def score_candidate(question_features: list[dict], references: dict,
 
 def calibrate(manifest_path: Path, references_path: Path, scans_dir: Path,
               layout_path: Path, output_dir: Path, dark_grid: tuple,
-              mark_grid: tuple, margin_grid: tuple) -> dict:
+              mark_grid: tuple, margin_grid: tuple,
+              preprocessings: tuple = ("raw", "clahe")) -> dict:
     manifest_validation = validate_manifest(manifest_path)
     manifest_rows = read_csv(manifest_path)
     calibration_rows = [row for row in manifest_rows if row["split"].upper() == "CALIBRATION"]
@@ -188,7 +191,13 @@ def calibrate(manifest_path: Path, references_path: Path, scans_dir: Path,
         if by_sheet.get(sheet, set()) != expected_questions:
             raise ValueError(f"Reference rows do not cover every template question for sheet {sheet}")
 
+    if not preprocessings or any(mode not in {"raw", "clahe"} for mode in preprocessings):
+        raise ValueError("preprocessing must contain raw and/or clahe only")
+    if len(set(preprocessings)) != len(preprocessings):
+        raise ValueError("preprocessing contains duplicate modes")
+
     features = []
+    clahe_operator = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     for sheet in sorted(calibration_sheets):
         image_path = scans_dir / f"{sheet}.png"
         if not image_path.is_file():
@@ -198,21 +207,26 @@ def calibrate(manifest_path: Path, references_path: Path, scans_dir: Path,
         image = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
         if image is None:
             raise ValueError(f"Cannot read aligned scan for calibration sheet {sheet}")
+        image_variants = {"raw": image}
+        if "clahe" in preprocessings:
+            image_variants["clahe"] = clahe_operator.apply(image)
         for question_no in sorted(expected_questions, key=lambda x: (len(x), x)):
             question = layout_questions[question_no]
-            ratio_by_threshold = {}
-            for threshold in dark_grid:
-                ratio_by_threshold[threshold] = {
-                    str(option): roi_ink_ratio(image, roi, threshold)
-                    for option, roi in question["options"].items()
-                }
+            ratio_by_mode_threshold = {}
+            for mode in preprocessings:
+                for threshold in dark_grid:
+                    ratio_by_mode_threshold[(mode, threshold)] = {
+                        str(option): roi_ink_ratio(image_variants[mode], roi, threshold)
+                        for option, roi in question["options"].items()
+                    }
             features.append({
                 "sheet_id": sheet, "question_no": question_no,
-                "ratios": ratio_by_threshold,
+                "ratios": ratio_by_mode_threshold,
             })
 
     results = [
-        score_candidate(features, references, dark, mark, margin)
+        score_candidate(features, references, mode, dark, mark, margin)
+        for mode in preprocessings
         for dark in dark_grid for mark in mark_grid for margin in margin_grid
     ]
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -238,6 +252,9 @@ def calibrate(manifest_path: Path, references_path: Path, scans_dir: Path,
         "reference_question_count": len(references),
         "candidate_count": len(results),
         "candidate_grid": {
+            "preprocessing": list(preprocessings),
+            "clahe_clip_limit": 2.0 if "clahe" in preprocessings else None,
+            "clahe_tile_grid_size": [8, 8] if "clahe" in preprocessings else None,
             "dark_pixel_threshold": list(dark_grid),
             "mark_ratio_min": list(mark_grid),
             "min_margin": list(margin_grid),
@@ -273,12 +290,15 @@ def main() -> int:
     parser.add_argument("--dark-thresholds", default="130,150,170,190,210,230")
     parser.add_argument("--mark-ratios", default="0.08,0.12,0.16,0.20,0.24,0.28,0.32")
     parser.add_argument("--margins", default="0.02,0.04,0.06,0.08,0.10,0.12")
+    parser.add_argument("--preprocessing", default="raw,clahe",
+                        help="Comma-separated experimental variants: raw,clahe")
     args = parser.parse_args()
     summary = calibrate(
         args.manifest, args.references, args.scans_dir, args.layout, args.out,
         parse_grid(args.dark_thresholds, "dark-threshold"),
         parse_grid(args.mark_ratios, "mark-ratio"),
         parse_grid(args.margins, "margin"),
+        tuple(part.strip().lower() for part in args.preprocessing.split(",") if part.strip()),
     )
     print(json.dumps({k: summary[k] for k in (
         "report_type", "split_used", "calibration_sheet_count",
