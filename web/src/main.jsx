@@ -48,6 +48,7 @@ function App() {
   const [receivedSheets, setReceivedSheets] = useState([]);
   const [reviewQueue, setReviewQueue] = useState([]);
   const [selectedScan, setSelectedScan] = useState('');
+  const [selectedReviewItem, setSelectedReviewItem] = useState(null);
   const [scanPreviewUrl, setScanPreviewUrl] = useState('');
   const [reviewChoices, setReviewChoices] = useState({});
   const [omrBusy, setOmrBusy] = useState(false);
@@ -266,7 +267,7 @@ function App() {
 
   async function loadOmrWorkspace(examId) {
     setOmrExam(examId);
-    setReceivedSheets([]); setReviewQueue([]); setSelectedScan(''); setScanPreviewUrl('');
+    setReceivedSheets([]); setReviewQueue([]); setSelectedScan(''); setSelectedReviewItem(null); setScanPreviewUrl('');
     if (!examId) return;
     setOmrBusy(true);
     try {
@@ -370,7 +371,7 @@ function App() {
             sheet.full_name, sheet.student_code, sheet.latest_run_status || 'لم تُعالج',
             <div className="row-actions"><button className="text-button" onClick={()=>setSelectedScan(sheet.answer_sheet_id)}>عرض الصورة</button><button className="primary small-button" disabled={omrBusy || sheet.latest_run_status==='running'} onClick={()=>runOmr(sheet.answer_sheet_id)}>تشغيل OMR</button></div>
           ])}/>
-          {selectedScan && <div className="scan-preview"><div className="panel-head"><div><h3>صورة ورقة الإجابة الأصلية</h3><p dir="ltr">{selectedScan}</p></div><button className="text-button" onClick={()=>setSelectedScan('')}>إغلاق</button></div>{scanPreviewUrl ? <img src={scanPreviewUrl} alt="صورة ورقة الإجابة الممسوحة"/> : <p>جارٍ تحميل الصورة...</p>}</div>}
+          {selectedScan && <div className="scan-preview"><div className="panel-head"><div><h3>المراجعة البصرية لصورة الورقة</h3><p dir="ltr">{selectedScan}</p>{selectedReviewItem && <p>السؤال {selectedReviewItem.question_number} · القراءة الآلية: {selectedReviewItem.predicted_answer || 'غير واضحة'}</p>}</div><button className="text-button" onClick={()=>{setSelectedScan('');setSelectedReviewItem(null);}}>إغلاق</button></div>{scanPreviewUrl ? <div className="scan-image-stage"><img src={scanPreviewUrl} alt="صورة ورقة الإجابة الممسوحة"/>{selectedReviewItem && (()=>{const q=(selectedReviewItem.template_layout?.questions || []).find(x=>Number(x.question_no)===Number(selectedReviewItem.question_number));return q ? <div className="roi-overlay" aria-label="مناطق اختيارات السؤال">{Object.entries(q.options || {}).map(([option,roi])=><div key={option} className={'roi-marker '+(option===selectedReviewItem.predicted_answer?'roi-predicted':'')} style={{left:(roi[0]*100)+'%',top:(roi[1]*100)+'%',width:(roi[2]*100)+'%',height:(roi[3]*100)+'%'}}><span>{option}</span></div>)}</div> : <p className="roi-warning">لم تتوفر إحداثيات السؤال في القالب لهذه النتيجة.</p>;})()}</div> : <p>جارٍ تحميل الصورة...</p>}<p className="scan-legend"><span className="legend-box"/> مناطق الاختيارات المحددة من القالب <span className="legend-box predicted"/> الاختيار الذي قرأه المحرك</p></div>}
           <h3 className="subheading">قائمة الأسئلة المطلوب مراجعتها</h3>
           {reviewQueue.length===0 ? <div className="empty-state compact"><p>لا توجد أسئلة في قائمة المراجعة لهذا الامتحان، أو لم يتم تشغيل OMR بعد.</p></div> : <div className="review-list">{reviewQueue.map(item=>{
             const choice=reviewChoices[item.question_result_id] || {decision:item.result_status==='ANSWER'?'accepted':'marked_blank',answer:'',note:''};
@@ -378,6 +379,7 @@ function App() {
               <div className="review-meta"><b>السؤال {item.question_number}</b><span className={'status-pill '+item.result_status.toLowerCase()}>{item.result_status}</span><small>الثقة: {Number(item.confidence).toFixed(3)}</small></div>
               <p>الإجابة المقروءة: <b>{item.predicted_answer || 'لا توجد قراءة واضحة'}</b></p>
               {item.review_reason && <p className="review-reason">{item.review_reason}</p>}
+              <button className="text-button visual-inspect" onClick={()=>{setSelectedScan(item.answer_sheet_id);setSelectedReviewItem(item);}}>فحص موضع الإجابة على الصورة</button>
               {item.reviewed_at && <p className="review-done">تمت المراجعة سابقًا: {item.reviewed_answer || 'فارغ'}</p>}
               <div className="review-controls">
                 <label className="field"><span>قرار المراجع</span><select value={choice.decision} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,decision:e.target.value}}))}><option value="accepted" disabled={item.result_status!=='ANSWER'}>اعتماد القراءة الآلية</option><option value="corrected">تصحيح الإجابة</option><option value="marked_blank">اعتبار السؤال فارغًا</option></select></label>
