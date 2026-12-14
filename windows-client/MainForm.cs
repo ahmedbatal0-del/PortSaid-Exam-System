@@ -528,6 +528,13 @@ public sealed class MainForm : Form
             _adfProgress.Value = 100;
             _adfProgressLabel.Text = $"اكتمل المسح المحلي: {pages.Count} صفحة";
             AddLog($"اكتمل المسح المحلي: {pages.Count} صفحة. لم يبدأ الرفع قبل اكتمال العدد المحدد.");
+            if (MessageBox.Show(
+                $"اكتمل المسح المحلي بنجاح وتم إنشاء {pages.Count} صورة.\\nراجع عدد الأوراق وترتيبها في وحدة التغذية قبل الإرسال.\\nسيتم الآن إرسال الصور بالتتابع إلى خادم الجامعة وربطها بجلسة المسح النشطة. لا يعني قبول الصور اعتماد الدرجات أو نشر النتائج.\\nهل توافق على بدء الرفع؟",
+                "مراجعة الدفعة وتأكيد الرفع", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            {
+                AddLog("اكتمل المسح المحلي، لكن المشغل رفض تأكيد الرفع؛ لم تُرسل أي صورة إلى الخادم.");
+                return;
+            }
             await UploadPathsAsync(pages.ToArray(), manageBusy: false, confirm: false, stopOnFirstFailure: true);
         }
         catch (OperationCanceledException)
