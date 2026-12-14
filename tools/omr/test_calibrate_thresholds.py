@@ -75,6 +75,29 @@ class CalibrationGridTests(unittest.TestCase):
             self.assertTrue((out / "calibration_candidate_grid.csv").exists())
             self.assertTrue((out / "calibration_summary.json").exists())
 
+    def test_rejects_identity_columns_in_reference_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "manifest.csv"
+            references = root / "references.csv"
+            scans = root / "scans"
+            scans.mkdir()
+            layout = root / "layout.json"
+            write_csv(manifest, [manifest_row("FIELD-001", "GROUP-001", "CALIBRATION")], FIELDS)
+            ref = [{
+                "sheet_id": "FIELD-001", "question_no": "1",
+                "reference_status": "ANSWER", "reference_answer": "A",
+                "reference_marked_options": "A", "option_labels": "A;B",
+                "dataset_type": "FIELD", "student_name": "must-not-appear",
+            }]
+            write_csv(references, ref, list(ref[0]))
+            layout.write_text(json.dumps({"questions": [{"question_no": 1, "options": {
+                "A": [0, 0, .5, 1], "B": [.5, 0, .5, 1]
+            }}]}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unexpected columns"):
+                calibrate(manifest, references, scans, layout, root / "out",
+                          (160,), (.18,), (.06,))
+
     def test_rejects_synthetic_reference_data(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
