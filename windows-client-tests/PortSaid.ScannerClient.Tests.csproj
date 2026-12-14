@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../windows-client/ScanBatchUploadPolicy.cs" Link="ScanBatchUploadPolicy.cs" />
+    <Compile Include="../windows-client/StaThreadRunner.cs" Link="StaThreadRunner.cs" />
     <Compile Include="../windows-client/WiaBmpFileValidation.cs" Link="WiaBmpFileValidation.cs" />
   </ItemGroup>
 </Project>
