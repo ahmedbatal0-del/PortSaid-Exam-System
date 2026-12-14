@@ -76,6 +76,9 @@ class ScannerQualityBenchmarkTests(unittest.TestCase):
             self.assertEqual(set(report["by_scanner_and_split"]), {
                 "SCN-01 | Scanner-X | CALIBRATION", "SCN-02 | Scanner-Y | TEST",
             })
+            self.assertEqual(set(report["by_split"]), {"CALIBRATION", "TEST"})
+            self.assertIn("overall_descriptive_only", report)
+            self.assertNotIn("overall", report)
             self.assertEqual(report["condition_dimensions"], [
                 "scanner_code", "scanner_model", "dpi", "color_mode", "file_format",
                 "compression", "pen_category", "mark_condition", "paper_condition",
