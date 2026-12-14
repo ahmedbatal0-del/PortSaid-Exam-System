@@ -289,6 +289,7 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
             "processing_mean_ms", "processing_median_ms", "processing_p95_ms",
             "question_count", "scored_question_count", "exact_match_count",
             "exact_match_rate", "review_or_nonanswer_count", "review_or_nonanswer_rate",
+            "silent_misread_count", "silent_misread_rate",
         ]
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
