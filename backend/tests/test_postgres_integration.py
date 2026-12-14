@@ -1083,12 +1083,13 @@ def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
         assert metrics["total_questions"] == 3
         assert metrics["machine_answer_count"] == 1
         assert metrics["pending_review_count"] == 0
-        assert metrics["reviewed_count"] == 2
+        assert metrics["reviewed_count"] == 3
+        assert metrics["accepted_count"] == 1
         assert metrics["corrected_count"] == 1
         assert metrics["marked_blank_count"] == 1
-        assert metrics["changed_count"] == 2
-        assert metrics["unchanged_count"] == 0
-        assert metrics["reviewed_agreement_rate"] == 0.0
+        assert metrics["changed_count"] == 1
+        assert metrics["unchanged_count"] == 2
+        assert metrics["reviewed_agreement_rate"] == 0.6667
         assert "ليست قياسًا معتمدًا" in metrics["interpretation_note"]
 
         final_queue = client.get(
