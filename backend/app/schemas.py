@@ -28,6 +28,18 @@ class ExamCreate(BaseModel):
     total_marks: Decimal = Field(gt=0, le=10000)
     question_count: int = Field(gt=0, le=500)
     answer_key: dict[str, str] = Field(default_factory=dict)
+    answer_sheet_template_id: UUID | None = None
+
+
+class AnswerSheetTemplateCreate(BaseModel):
+    template_code: str = Field(min_length=2, max_length=40, pattern=r"^[A-Z0-9][A-Z0-9_-]*$")
+    version: int = Field(gt=0, le=9999)
+    display_name: str = Field(min_length=2, max_length=160)
+    page_width_mm: Decimal = Field(gt=0, le=1000)
+    page_height_mm: Decimal = Field(gt=0, le=1000)
+    orientation: Literal["portrait", "landscape"]
+    reference_dpi: int = Field(ge=150, le=600)
+    layout: dict[str, Any] = Field(min_length=1)
 
 
 class AnswerKeyUpdate(BaseModel):
@@ -42,6 +54,10 @@ class ExamStatusUpdate(BaseModel):
 class ManualGradeCreate(BaseModel):
     student_id: UUID
     answers: dict[str, str | None] = Field(min_length=1)
+
+
+class AnswerSheetIdentityCreate(BaseModel):
+    student_id: UUID
 
 
 class ExamOut(BaseModel):

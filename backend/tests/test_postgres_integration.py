@@ -1,9 +1,12 @@
+import base64
+import io
 import os
 import uuid
 from decimal import Decimal
 
 import psycopg
 import pytest
+from PIL import Image
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict
 
@@ -492,6 +495,13 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
         )
         assert incomplete.status_code == 422
 
+        with psycopg.connect(test_database_url) as connection:
+            issued_sheet_id = connection.execute(
+                """INSERT INTO answer_sheets (exam_id, student_id, status)
+                   VALUES (%s, %s, 'issued') RETURNING id""",
+                (exam_id, student_id),
+            ).fetchone()[0]
+
         graded = client.post(
             f"/api/v1/exams/{exam_id}/manual-grades",
             headers=headers,
@@ -502,6 +512,7 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
         assert graded.json()["max_score"] == 10
         assert graded.json()["correct_count"] == 1
         assert graded.json()["grading_version"] == "weighted-v1"
+        assert graded.json()["answer_sheet_id"] == str(issued_sheet_id)
 
         duplicate = client.post(
             f"/api/v1/exams/{exam_id}/manual-grades",
@@ -539,3 +550,347 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
     ]
     assert audit["score"] == "5.25"
     assert "answers" not in audit
+
+
+def test_answer_sheet_identity_ticket_and_intake_are_single_use(
+    test_database_url, monkeypatch, tmp_path
+):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.database_url", test_database_url)
+    monkeypatch.setattr(
+        "backend.app.routes.settings.answer_sheet_storage_dir", tmp_path
+    )
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية استقبال اصطناعية"),
+        ).fetchone()[0]
+        student_code = f"SYN-{uuid.uuid4().hex[:12]}"
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (student_code, "طالب اختبار اصطناعي", faculty_id),
+        ).fetchone()[0]
+        other_faculty_id = connection.execute(
+            """INSERT INTO faculties (code, name_ar)
+               VALUES (%s, %s) RETURNING id""",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية أخرى اصطناعية"),
+        ).fetchone()[0]
+        other_student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"SYN-{uuid.uuid4().hex[:12]}", "طالب من كلية أخرى", other_faculty_id),
+        ).fetchone()[0]
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-intake-password"
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin')""",
+            (username, hash_password(password), "Synthetic Intake Operator"),
+        )
+        scoped_username = f"synthetic-scope-{uuid.uuid4().hex}"
+        scoped_password = "synthetic-scoped-intake-password"
+        connection.execute(
+            """INSERT INTO users
+                   (username, password_hash, full_name, role, faculty_id)
+               VALUES (%s, %s, %s, 'faculty_admin', %s)""",
+            (
+                scoped_username,
+                hash_password(scoped_password),
+                "Synthetic Scoped Operator",
+                other_faculty_id,
+            ),
+        )
+        exam_id = connection.execute(
+            """INSERT INTO exams
+                   (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                    total_marks, question_count, status)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 10, 3, 'open')
+               RETURNING id""",
+            (faculty_id, "مقرر استقبال اصطناعي", "امتحان استقبال تجريبي"),
+        ).fetchone()[0]
+        other_exam_id = connection.execute(
+            """INSERT INTO exams
+                   (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                    total_marks, question_count, status)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 10, 3, 'open')
+               RETURNING id""",
+            (faculty_id, "مقرر آخر اصطناعي", "امتحان آخر تجريبي"),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        scoped_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": scoped_username, "password": scoped_password},
+        )
+        scoped_headers = {
+            "Authorization": f"Bearer {scoped_login.json()['access_token']}"
+        }
+
+        forbidden_issue = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=scoped_headers,
+            json={"student_id": str(student_id)},
+        )
+        assert forbidden_issue.status_code == 403
+
+        wrong_faculty_student = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers,
+            json={"student_id": str(other_student_id)},
+        )
+        assert wrong_faculty_student.status_code == 422
+
+        issued = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers,
+            json={"student_id": str(student_id)},
+        )
+        assert issued.status_code == 201
+        assert student_code not in issued.json()["qr_payload"]
+        assert issued.json()["qr_payload"].startswith("portsaid-exam:v1:")
+
+        reissued = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers,
+            json={"student_id": str(student_id)},
+        )
+        assert reissued.status_code == 201
+        assert reissued.json()["answer_sheet_id"] == issued.json()["answer_sheet_id"]
+        assert reissued.json()["qr_payload"] != issued.json()["qr_payload"]
+
+        invalid_image = b"not an image"
+        invalid_file = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("scan.png", invalid_image, "image/png")},
+        )
+        assert invalid_file.status_code == 415
+        no_qr = Image.new("RGB", (256, 256), "white")
+        no_qr_buffer = io.BytesIO()
+        no_qr.save(no_qr_buffer, format="PNG")
+        no_qr_response = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("no-qr.png", no_qr_buffer.getvalue(), "image/png")},
+        )
+        assert no_qr_response.status_code == 422
+        oversized_dimensions = Image.new("L", (4473, 4473), 255)
+        oversized_buffer = io.BytesIO()
+        oversized_dimensions.save(oversized_buffer, format="PNG")
+        oversized_image = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={
+                "file": (
+                    "oversized.png",
+                    oversized_buffer.getvalue(),
+                    "image/png",
+                )
+            },
+        )
+        assert oversized_image.status_code == 413
+        too_large = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={
+                "file": (
+                    "large.png",
+                    b"x" * (10 * 1024 * 1024 + 1),
+                    "image/png",
+                )
+            },
+        )
+        assert too_large.status_code == 413
+
+        stale_qr = base64.b64decode(issued.json()["qr_code_png_base64"])
+        wrong_exam = client.post(
+            f"/api/v1/exams/{other_exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("scan.png", stale_qr, "image/png")},
+        )
+        assert wrong_exam.status_code == 422
+
+        stale_upload = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("scan.png", stale_qr, "image/png")},
+        )
+        assert stale_upload.status_code == 422
+
+        qr_code = Image.open(
+            io.BytesIO(base64.b64decode(reissued.json()["qr_code_png_base64"]))
+        ).convert("RGB")
+        paper = Image.new("RGB", (1200, 1600), "white")
+        paper.paste(qr_code, (80, 80))
+        scan_buffer = io.BytesIO()
+        paper.save(scan_buffer, format="PNG")
+        scan = scan_buffer.getvalue()
+        forbidden_upload = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=scoped_headers,
+            files={"file": ("scan.png", scan, "image/png")},
+        )
+        assert forbidden_upload.status_code == 403
+        assert list(tmp_path.rglob("*")) == []
+
+        upload = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("scan.png", scan, "image/png")},
+        )
+        assert upload.status_code == 201, upload.text
+        assert upload.json()["identity_verified"] is True
+        assert upload.json()["status"] == "received"
+
+        duplicate = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            files={"file": ("scan.png", scan, "image/png")},
+        )
+        assert duplicate.status_code == 409
+
+    with psycopg.connect(test_database_url) as connection:
+        sheet = connection.execute(
+            """SELECT status, image_storage_key, image_sha256, identity_token_hash,
+                      identity_verified_at, form_serial
+               FROM answer_sheets WHERE id = %s""",
+            (issued.json()["answer_sheet_id"],),
+        ).fetchone()
+        audit = connection.execute(
+            """SELECT details FROM audit_logs
+               WHERE entity_id = %s AND action = 'answer_sheet.received'""",
+            (issued.json()["answer_sheet_id"],),
+        ).fetchone()[0]
+
+    assert sheet[0] == "received"
+    assert sheet[1]
+    assert sheet[2] == upload.json()["image_sha256"]
+    assert sheet[3] is None
+    assert sheet[4] is not None
+    assert sheet[5] == issued.json()["answer_sheet_id"]
+    assert (tmp_path / sheet[1]).read_bytes() == scan
+    assert audit == {
+        "exam_id": str(exam_id),
+        "image_sha256": upload.json()["image_sha256"],
+    }
+
+
+def test_versioned_answer_sheet_template_is_approved_and_bound_to_issued_sheet(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.database_url", test_database_url)
+    faculty_code = f"TPL-{uuid.uuid4().hex[:10]}"
+    username = f"template-admin-{uuid.uuid4().hex}"
+    password = "synthetic-template-password"
+    student_code = f"TPL-STU-{uuid.uuid4().hex[:10]}"
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (faculty_code, "كلية قوالب اختبارية"),
+        ).fetchone()[0]
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (student_code, "طالب اختباري", faculty_id),
+        ).fetchone()[0]
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin')""",
+            (username, hash_password(password), "Template Test Admin"),
+        )
+
+    layout = {
+        "coordinate_system": "normalized",
+        "page": {"width_mm": 210.0, "height_mm": 297.0},
+        "fiducials": [
+            {"id": "tl", "roi": [0.02, 0.02, 0.03, 0.03]},
+            {"id": "tr", "roi": [0.95, 0.02, 0.03, 0.03]},
+            {"id": "bl", "roi": [0.02, 0.95, 0.03, 0.03]},
+            {"id": "br", "roi": [0.95, 0.95, 0.03, 0.03]},
+        ],
+        "identity": {"qr_roi": [0.80, 0.05, 0.15, 0.15]},
+        "questions": [
+            {"question_no": 1, "options": {
+                "A": [0.10, 0.30, 0.03, 0.03],
+                "B": [0.15, 0.30, 0.03, 0.03],
+                "C": [0.20, 0.30, 0.03, 0.03],
+                "D": [0.25, 0.30, 0.03, 0.03],
+            }},
+        ],
+    }
+
+    with TestClient(app) as client:
+        login = client.post("/api/v1/auth/token", data={"username": username, "password": password})
+        assert login.status_code == 200
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        created = client.post("/api/v1/answer-sheet-templates", headers=headers, json={
+            "template_code": "PSU-TEST-A4", "version": 1, "display_name": "Synthetic A4",
+            "page_width_mm": 210.0, "page_height_mm": 297.0, "orientation": "portrait",
+            "reference_dpi": 300, "layout": layout,
+        })
+        assert created.status_code == 201, created.text
+        template_id = created.json()["id"]
+        approved = client.post(f"/api/v1/answer-sheet-templates/{template_id}/approve", headers=headers)
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["status"] == "approved"
+
+        exam = client.post("/api/v1/exams", headers=headers, json={
+            "faculty_id": str(faculty_id), "course_code": "SYN-TPL",
+            "course_name": "Synthetic Course", "exam_title": "Template Binding Test",
+            "exam_date": "2026-12-14", "duration_minutes": 60, "total_marks": 1,
+            "question_count": 1, "answer_key": {"1": "A"},
+            "answer_sheet_template_id": template_id,
+        })
+        assert exam.status_code == 201, exam.text
+        exam_id = exam.json()["id"]
+
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute("UPDATE exams SET status = 'open' WHERE id = %s", (exam_id,))
+
+        issued = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers, json={"student_id": str(student_id)},
+        )
+        assert issued.status_code == 201, issued.text
+        sheet_id = issued.json()["answer_sheet_id"]
+
+    with psycopg.connect(test_database_url) as connection:
+        bound_template_id = connection.execute(
+            "SELECT template_id FROM answer_sheets WHERE id = %s", (sheet_id,)
+        ).fetchone()[0]
+    assert str(bound_template_id) == template_id
+
+
+def test_approved_answer_sheet_template_cannot_be_changed_or_deleted(test_database_url):
+    username = f"template-immutable-{uuid.uuid4().hex}"
+    with psycopg.connect(test_database_url) as connection:
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, "synthetic-hash", "Template Immutable Test"),
+        ).fetchone()[0]
+        template_id = connection.execute(
+            """INSERT INTO answer_sheet_templates
+               (template_code, version, display_name, page_width_mm, page_height_mm,
+                orientation, reference_dpi, layout, layout_sha256, status, created_by,
+                approved_by, approved_at)
+               VALUES (%s, 1, %s, 210, 297, 'portrait', 300, '{}'::jsonb, %s,
+                       'approved', %s, %s, NOW()) RETURNING id""",
+            (f"IMM-{uuid.uuid4().hex[:8]}", "Immutable test", "a" * 64, user_id, user_id),
+        ).fetchone()[0]
+
+    with pytest.raises(psycopg.errors.RaiseException):
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute(
+                "UPDATE answer_sheet_templates SET display_name = 'Changed' WHERE id = %s",
+                (template_id,),
+            )
+    with pytest.raises(psycopg.errors.RaiseException):
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute("DELETE FROM answer_sheet_templates WHERE id = %s", (template_id,))
