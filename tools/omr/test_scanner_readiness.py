@@ -103,15 +103,15 @@ class ScannerReadinessTests(unittest.TestCase):
                   if not check["passed"]}
         self.assertIn("all_manifest_sheets_have_metrics", failed)
 
-    def test_template_mismatch_is_rejected(self):
+    def test_template_mismatch_returns_not_assessed(self):
         self.benchmark["template_scopes"][0]["template_version"] = "2"
-        with self.assertRaisesRegex(ValueError, "template scope"):
-            evaluate_readiness(self.benchmark, self.policy)
+        result = evaluate_readiness(self.benchmark, self.policy)
+        self.assertEqual(result["overall_status"], "NOT_ASSESSED")
 
-    def test_unapproved_or_incomplete_criteria_are_rejected(self):
+    def test_unapproved_or_incomplete_criteria_return_not_assessed(self):
         self.policy["approval_reference"] = ""
-        with self.assertRaisesRegex(ValueError, "approval_reference"):
-            evaluate_readiness(self.benchmark, self.policy)
+        result = evaluate_readiness(self.benchmark, self.policy)
+        self.assertEqual(result["overall_status"], "NOT_ASSESSED")
 
 
 if __name__ == "__main__":
