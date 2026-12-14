@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace PortSaid.ScannerClient;
@@ -21,6 +22,7 @@ public sealed class MainForm : Form
     private readonly ComboBox _sessionBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 390, Enabled = false };
     private readonly Button _completeButton = new() { Text = "إنهاء الجلسة", AutoSize = true, Enabled = false };
     private readonly Button _uploadButton = new() { Text = "اختيار صور ممسوحة ورفعها", AutoSize = true, Enabled = false };
+    private readonly Button _wiaButton = new() { Text = "مسح صورة من جهاز WIA", AutoSize = true, Enabled = false };
     private readonly Label _status = new() { AutoSize = true, Text = "غير متصل بالخادم" };
     private readonly TextBox _log = new()
     {
@@ -78,6 +80,7 @@ public sealed class MainForm : Form
         _startButton.Click += async (_, _) => await StartSessionAsync();
         _completeButton.Click += async (_, _) => await CompleteSessionAsync();
         _uploadButton.Click += async (_, _) => await UploadImagesAsync();
+        _wiaButton.Click += async (_, _) => await ScanFromWiaAsync();
         FormClosed += (_, _) => _http.Dispose();
     }
 
@@ -137,6 +140,7 @@ public sealed class MainForm : Form
         var box = new GroupBox { Text = "4) استقبال الصور الممسوحة", Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10) };
         var flow = NewFlow();
         flow.Controls.Add(_uploadButton);
+        flow.Controls.Add(_wiaButton);
         flow.Controls.Add(new Label
         {
             Text = "يدعم PNG وJPG. يجب أن تحتوي كل ورقة على QR صالح صادر من النظام؛ كل تذكرة هوية تُستخدم مرة واحدة.",
@@ -184,6 +188,7 @@ public sealed class MainForm : Form
         _sessionBox.Enabled = !_busy && _token is not null;
         _completeButton.Enabled = !_busy && activeSession;
         _uploadButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
+        _wiaButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
     }
 
     private void ConfigureApi()
@@ -358,7 +363,7 @@ public sealed class MainForm : Form
 
     private async Task UploadImagesAsync()
     {
-        if (_busy || _examBox.SelectedItem is not ExamOption exam || _sessionBox.SelectedItem is not SessionOption session) return;
+        if (_busy || _examBox.SelectedItem is not ExamOption || _sessionBox.SelectedItem is not SessionOption) return;
         using var picker = new OpenFileDialog
         {
             Title = "اختر صور أوراق الإجابة الممسوحة",
@@ -367,17 +372,88 @@ public sealed class MainForm : Form
             CheckFileExists = true
         };
         if (picker.ShowDialog(this) != DialogResult.OK || picker.FileNames.Length == 0) return;
-        if (MessageBox.Show($"سيتم إرسال {picker.FileNames.Length} صورة بالتتابع إلى الخادم. يجب أن تحمل كل صورة QR صالحًا غير مستخدم. متابعة؟",
+        await UploadPathsAsync(picker.FileNames, manageBusy: true);
+    }
+
+    private async Task ScanFromWiaAsync()
+    {
+        if (_busy || _examBox.SelectedItem is not ExamOption || _sessionBox.SelectedItem is not SessionOption) return;
+        if (MessageBox.Show(
+            "سيتم فتح نافذة Windows Image Acquisition لاختيار الماسح والتقاط صورة واحدة. تأكد من وضع ورقة واحدة على الماسح. متابعة؟",
+            "المسح عبر WIA", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+        string? temporaryImagePath = null;
+        SetBusy(true);
+        try
+        {
+            var dialogType = Type.GetTypeFromProgID("WIA.CommonDialog");
+            if (dialogType is null)
+                throw new InvalidOperationException("مكوّن Windows Image Acquisition (WIA) غير متاح على هذا الجهاز.");
+
+            object? dialogObject = null;
+            object? imageObject = null;
+            try
+            {
+                dialogObject = Activator.CreateInstance(dialogType)
+                    ?? throw new InvalidOperationException("تعذر تهيئة واجهة WIA.");
+                dynamic dialog = dialogObject;
+                imageObject = dialog.ShowAcquireImage(
+                    1, 1, 0,
+                    "{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}",
+                    true, true, false);
+                if (imageObject is null)
+                {
+                    AddLog("ألغى المستخدم عملية المسح من نافذة WIA.");
+                    return;
+                }
+                temporaryImagePath = Path.Combine(
+                    Path.GetTempPath(), $"portsaid-scan-{Guid.NewGuid():N}.png");
+                dynamic image = imageObject;
+                image.SaveFile(temporaryImagePath);
+            }
+            finally
+            {
+                if (imageObject is not null && Marshal.IsComObject(imageObject))
+                    Marshal.FinalReleaseComObject(imageObject);
+                if (dialogObject is not null && Marshal.IsComObject(dialogObject))
+                    Marshal.FinalReleaseComObject(dialogObject);
+            }
+
+            AddLog("تم التقاط الصورة عبر WIA؛ جارٍ إرسالها إلى جلسة المسح المحددة.");
+            await UploadPathsAsync([temporaryImagePath], manageBusy: false);
+        }
+        catch (Exception ex)
+        {
+            AddLog($"تعذر المسح عبر WIA: {ex.Message}");
+            MessageBox.Show(ex.Message, "تعذر المسح", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            if (temporaryImagePath is not null)
+            {
+                try { File.Delete(temporaryImagePath); }
+                catch (IOException ex) { AddLog($"تعذر حذف الصورة المؤقتة: {ex.Message}"); }
+            }
+            SetBusy(false);
+        }
+    }
+
+    private async Task UploadPathsAsync(string[] paths, bool manageBusy)
+    {
+        if (_examBox.SelectedItem is not ExamOption exam || _sessionBox.SelectedItem is not SessionOption session) return;
+        if (paths.Length == 0) return;
+        if (MessageBox.Show(
+            $"سيتم إرسال {paths.Length} صورة بالتتابع إلى الخادم. يجب أن تحمل كل صورة QR صالحًا غير مستخدم. متابعة؟",
             "تأكيد استقبال الأوراق", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
-        SetBusy(true);
+        if (manageBusy) SetBusy(true);
         var accepted = 0;
         var rejected = 0;
         try
         {
-            for (var index = 0; index < picker.FileNames.Length; index++)
+            for (var index = 0; index < paths.Length; index++)
             {
-                var path = picker.FileNames[index];
+                var path = paths[index];
                 try
                 {
                     await using var stream = File.OpenRead(path);
@@ -391,12 +467,12 @@ public sealed class MainForm : Form
                         $"api/v1/exams/{Uri.EscapeDataString(exam.Id)}/answer-sheets/intake", multipart);
                     if (!response.IsSuccessStatusCode) throw await ApiErrorAsync(response);
                     accepted++;
-                    AddLog($"[{index + 1}/{picker.FileNames.Length}] قُبلت الورقة: {Path.GetFileName(path)}");
+                    AddLog($"[{index + 1}/{paths.Length}] قُبلت الورقة: {Path.GetFileName(path)}");
                 }
                 catch (Exception ex)
                 {
                     rejected++;
-                    AddLog($"[{index + 1}/{picker.FileNames.Length}] رُفضت {Path.GetFileName(path)}: {ex.Message}");
+                    AddLog($"[{index + 1}/{paths.Length}] رُفضت {Path.GetFileName(path)}: {ex.Message}");
                 }
             }
             await LoadSessionsAsync();
@@ -405,7 +481,10 @@ public sealed class MainForm : Form
             AddLog(summary);
             MessageBox.Show(summary, "ملخص الاستقبال", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        finally { SetBusy(false); }
+        finally
+        {
+            if (manageBusy) SetBusy(false);
+        }
     }
 
     private static async Task<Exception> ApiErrorAsync(HttpResponseMessage response)
