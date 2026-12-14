@@ -23,7 +23,7 @@ except ImportError:
 STRATA = (
     "scanner_code", "scanner_model", "dpi", "color_mode", "file_format",
     "compression", "pen_category", "mark_condition", "paper_condition",
-    "orientation_condition", "template_id", "template_version",
+    "orientation_condition", "template_id", "template_version", "split",
 )
 
 
@@ -131,6 +131,13 @@ def build_report(question_csv: Path, manifest_csv: Path, output: Path,
         raise ValueError("No matched FIELD question rows")
 
     overall = summarize_group(enriched, repetitions, seed)
+    split_groups: dict[str, list[dict]] = defaultdict(list)
+    for row in enriched:
+        split_groups[row["split"]].append(row)
+    by_split = {
+        split: summarize_group(items, repetitions, seed)
+        for split, items in sorted(split_groups.items())
+    }
     stratified = {}
     for field in STRATA:
         groups: dict[str, list[dict]] = defaultdict(list)
@@ -144,14 +151,16 @@ def build_report(question_csv: Path, manifest_csv: Path, output: Path,
     report = {
         "report_type": "FIELD_ONLY_STRATIFIED_VALIDATION",
         "manifest_validation": manifest_validation,
-        "overall": overall,
+        "overall_descriptive_only": overall,
+        "by_split": by_split,
         "stratified_by": stratified,
         "interpretation": [
             "Results are FIELD-only and are joined by pseudonymous sheet_id.",
             "Exact-match confidence intervals resample group_split_key clusters, not individual questions.",
             "If group_split_key is not a valid independent participant/session cluster, the interval is not valid.",
             "Strata with very small counts are descriptive and should not be used for broad claims.",
-            "No threshold is selected by this report; TEST data must remain held out until the engine is frozen.",
+            "Use CALIBRATION for development only. TEST results must remain held out until the engine and thresholds are frozen; do not tune from TEST.",
+            "The combined overall_descriptive_only section is descriptive and must not be used to select thresholds; consult by_split and keep TEST sealed.",
             "Confidence scores are not calibrated probabilities.",
         ],
     }
@@ -170,7 +179,8 @@ def build_report(question_csv: Path, manifest_csv: Path, output: Path,
     ) as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
-        groups = [("OVERALL", "ALL", overall)]
+        groups = [("OVERALL_DESCRIPTIVE_ONLY", "ALL", overall)]
+        groups.extend(("SPLIT", value, metrics) for value, metrics in by_split.items())
         for field, values in stratified.items():
             groups.extend((field, value, metrics) for value, metrics in values.items())
         for field, value, metrics in groups:
