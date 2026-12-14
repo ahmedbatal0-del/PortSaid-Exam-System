@@ -98,6 +98,8 @@ jobs:
         run: dotnet restore windows-client/PortSaid.ScannerClient.csproj
       - name: Build Windows client
         run: dotnet build windows-client/PortSaid.ScannerClient.csproj --configuration Release --no-restore
+      - name: Test scan batch upload policy
+        run: dotnet run --project windows-client-tests/PortSaid.ScannerClient.Tests.csproj --configuration Release
       - name: Publish portable Windows x64 client
         run: dotnet publish windows-client/PortSaid.ScannerClient.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o windows-client/publish
       - name: Upload Windows client package
