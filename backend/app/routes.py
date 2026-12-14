@@ -26,6 +26,8 @@ from psycopg.types.json import Jsonb
 from .config import settings
 from .pdf_templates import render_answer_sheet_pdf
 from .schemas import (
+    OMRReviewDecision,
+
     AnswerKeyUpdate,
     AnswerSheetIdentityCreate,
     AnswerSheetTemplateCreate,
@@ -1258,6 +1260,224 @@ def preview_answer_sheet_omr(
     except Exception as exc:
         logger.exception("OMR preview failed for answer sheet %s", sheet_id)
         raise HTTPException(status_code=503, detail="OMR preview service is unavailable") from exc
+
+
+
+@router.post("/answer-sheets/{sheet_id}/omr-runs", status_code=201)
+def create_persistent_omr_run(
+    sheet_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator")),
+):
+    """Persist prototype OMR output as review data; never create grades."""
+    run_id = uuid4()
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT sheet.id, sheet.exam_id, sheet.status, sheet.image_storage_key,
+                          sheet.image_sha256, sheet.template_id, exam.faculty_id, exam.status AS exam_status,
+                          exam.answer_sheet_template_id, template.id AS approved_template_id,
+                          template.reference_dpi, template.page_width_mm, template.page_height_mm,
+                          template.layout, template.layout_sha256, template.status AS template_status
+                   FROM answer_sheets AS sheet
+                   JOIN exams AS exam ON exam.id = sheet.exam_id
+                   JOIN answer_sheet_templates AS template ON template.id = sheet.template_id
+                   WHERE sheet.id = %s FOR UPDATE OF sheet""",
+                (sheet_id,),
+            )
+            record = cur.fetchone()
+            if not record:
+                raise HTTPException(status_code=404, detail="Answer sheet or template not found")
+            enforce_faculty_scope(user, record["faculty_id"])
+            if record["status"] != "received" or not record["image_storage_key"]:
+                raise HTTPException(status_code=409, detail="Only received answer sheets can be processed")
+            if record["exam_status"] not in ("open", "closed"):
+                raise HTTPException(status_code=409, detail="Exam is not eligible for OMR")
+            if (record["template_status"] != "approved"
+                or record["template_id"] != record["approved_template_id"]
+                or record["answer_sheet_template_id"] != record["template_id"]):
+                raise HTTPException(status_code=409, detail="Approved template binding mismatch")
+            canonical = json.dumps(record["layout"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            layout_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(layout_hash, record["layout_sha256"].strip()):
+                raise HTTPException(status_code=409, detail="Template layout integrity check failed")
+            storage_root = Path(settings.answer_sheet_storage_dir).resolve()
+            image_path = (storage_root / record["image_storage_key"]).resolve()
+            if storage_root not in image_path.parents or not image_path.is_file():
+                raise HTTPException(status_code=404, detail="Stored scan is unavailable")
+            image_hash = hashlib.sha256(image_path.read_bytes()).hexdigest()
+            if not record["image_sha256"] or not hmac.compare_digest(image_hash, record["image_sha256"].strip()):
+                raise HTTPException(status_code=409, detail="Stored scan integrity check failed")
+            validate_template_layout(record["layout"], record["page_width_mm"], record["page_height_mm"])
+            questions = record["layout"]["questions"]
+            cur.execute(
+                """INSERT INTO omr_processing_runs
+                   (id, answer_sheet_id, template_id, template_layout_sha256, image_sha256,
+                    engine_version, processing_status, question_count, started_by)
+                   VALUES (%s,%s,%s,%s,%s,%s,'running',%s,%s)""",
+                (run_id, sheet_id, record["template_id"], layout_hash, image_hash,
+                 "omr-prototype-v0.1", len(questions), user["id"]),
+            )
+            layout = record["layout"]
+            dpi = int(record["reference_dpi"])
+        rows = analyze_image(image_path, layout, str(sheet_id), register_page=True, dpi=dpi)
+        expected_numbers = {int(q["question_no"]) for q in layout["questions"]}
+        actual_numbers = {int(row["question_no"]) for row in rows}
+        if expected_numbers != actual_numbers or len(rows) != len(expected_numbers):
+            raise ValueError("OMR engine returned an incomplete or duplicate question set")
+        needs_review = False
+        with connect() as conn, conn.cursor() as cur:
+            for row in rows:
+                status = row["status"]
+                if status not in {"ANSWER", "BLANK", "MULTIPLE", "REVIEW"}:
+                    raise ValueError("OMR engine returned an unsupported status")
+                confidence = Decimal(str(row["confidence"]))
+                if confidence < 0 or confidence > 1:
+                    raise ValueError("OMR engine returned invalid confidence")
+                answer = row["predicted_answer"] or None
+                if status != "ANSWER":
+                    needs_review = True
+                cur.execute(
+                    """INSERT INTO omr_question_results
+                       (run_id, question_number, predicted_answer, confidence, result_status, review_reason)
+                       VALUES (%s,%s,%s,%s,%s,%s)""",
+                    (run_id, int(row["question_no"]), answer, confidence, status,
+                     row.get("review_reason") or None),
+                )
+            cur.execute(
+                """UPDATE omr_processing_runs SET processing_status=%s, completed_at=NOW()
+                   WHERE id=%s AND processing_status='running'""",
+                ("review_required" if needs_review else "completed", run_id),
+            )
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s,'omr.run.completed','omr_processing_run',%s,%s)""",
+                (user["id"], run_id, Jsonb({
+                    "answer_sheet_id": str(sheet_id),
+                    "question_count": len(rows),
+                    "requires_human_review": needs_review,
+                    "engine_version": "omr-prototype-v0.1",
+                })),
+            )
+        return {"run_id": run_id, "answer_sheet_id": sheet_id,
+                "processing_status": "review_required" if needs_review else "completed",
+                "question_count": len(rows), "requires_human_review": needs_review,
+                "persisted": True, "grades_created": False}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        try:
+            with connect() as conn, conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE omr_processing_runs SET processing_status='failed',
+                       completed_at=NOW(), error_code='OMR_PROCESSING_FAILED',
+                       error_message=%s WHERE id=%s AND processing_status='running'""",
+                    (str(exc)[:1000], run_id),
+                )
+        except Exception:
+            logger.exception("Could not mark OMR run %s as failed", run_id)
+        logger.exception("Persistent OMR processing failed for sheet %s", sheet_id)
+        raise HTTPException(status_code=422, detail="OMR processing failed; the sheet requires human review") from exc
+
+
+@router.get("/exams/{exam_id}/omr-review-queue")
+def get_omr_review_queue(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "reviewer")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT faculty_id FROM exams WHERE id=%s", (exam_id,))
+        exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+        cur.execute(
+            """SELECT qr.id AS question_result_id, qr.run_id, r.answer_sheet_id,
+                      qr.question_number, qr.predicted_answer, qr.confidence,
+                      qr.result_status, qr.review_reason, qr.reviewed_answer,
+                      qr.reviewed_by, qr.reviewed_at, qr.review_note
+               FROM omr_question_results qr
+               JOIN omr_processing_runs r ON r.id=qr.run_id
+               JOIN answer_sheets s ON s.id=r.answer_sheet_id
+               WHERE s.exam_id=%s AND (qr.result_status <> 'ANSWER' OR qr.reviewed_at IS NOT NULL)
+               ORDER BY r.created_at, s.id, qr.question_number""",
+            (exam_id,),
+        )
+        rows = cur.fetchall()
+    return {"exam_id": exam_id, "items": rows, "count": len(rows)}
+
+
+@router.post("/omr-question-results/{result_id}/review")
+def review_omr_question(
+    result_id: UUID,
+    payload: OMRReviewDecision,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "reviewer")),
+):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT qr.id, qr.run_id, qr.question_number, qr.predicted_answer,
+                          qr.result_status, r.answer_sheet_id, s.exam_id, e.faculty_id,
+                          t.layout
+                   FROM omr_question_results qr
+                   JOIN omr_processing_runs r ON r.id=qr.run_id
+                   JOIN answer_sheets s ON s.id=r.answer_sheet_id
+                   JOIN exams e ON e.id=s.exam_id
+                   JOIN answer_sheet_templates t ON t.id=r.template_id
+                   WHERE qr.id=%s FOR UPDATE OF qr""",
+                (result_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="OMR question result not found")
+            enforce_faculty_scope(user, row["faculty_id"])
+            question = next((q for q in row["layout"]["questions"]
+                             if int(q["question_no"]) == row["question_number"]), None)
+            if question is None:
+                raise HTTPException(status_code=409, detail="Question is absent from the bound template")
+            options = {str(x).upper() for x in question["options"]}
+            decision = payload.decision
+            if decision == "corrected":
+                answer = (payload.answer or "").strip().upper()
+                if answer not in options:
+                    raise HTTPException(status_code=422, detail="Corrected answer is not a valid template option")
+            elif decision == "accepted":
+                if row["result_status"] != "ANSWER" or not row["predicted_answer"]:
+                    raise HTTPException(status_code=409, detail="Only a clear OMR answer can be accepted")
+                answer = row["predicted_answer"]
+            else:
+                answer = ""
+            previous = row["predicted_answer"]
+            cur.execute(
+                """UPDATE omr_question_results
+                   SET reviewed_answer=%s, reviewed_by=%s, reviewed_at=NOW(), review_note=%s
+                   WHERE id=%s""",
+                (answer, user["id"], payload.note, result_id),
+            )
+            cur.execute(
+                """INSERT INTO omr_review_events
+                   (question_result_id, reviewer_id, previous_answer, new_answer, decision, note)
+                   VALUES (%s,%s,%s,%s,%s,%s)""",
+                (result_id, user["id"], previous, answer, decision, payload.note),
+            )
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s,'omr.question.reviewed','omr_question_result',%s,%s)""",
+                (user["id"], result_id, Jsonb({
+                    "run_id": str(row["run_id"]),
+                    "question_number": row["question_number"],
+                    "decision": decision,
+                    "previous_answer": previous,
+                    "new_answer": answer,
+                })),
+            )
+        return {"question_result_id": result_id, "decision": decision,
+                "reviewed_answer": answer or None, "reviewed": True,
+                "grades_created": False}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("OMR review failed for result %s", result_id)
+        raise HTTPException(status_code=503, detail="OMR review service is unavailable") from exc
 
 
 @router.post("/exams/{exam_id}/manual-grades", status_code=201)
