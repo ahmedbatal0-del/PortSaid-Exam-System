@@ -10,7 +10,9 @@ await StaRunnerPropagatesExceptions();
 BmpValidationAcceptsValidHeader();
 BmpValidationRejectsShortFile();
 BmpValidationRejectsWrongSignature();
-Console.WriteLine("All scanner client policy, BMP validation, and STA runner tests passed.");
+ProgressReporterClampsAndDeduplicates();
+WiaErrorMessagesIdentifyPaperJam();
+Console.WriteLine("All scanner client policy, BMP validation, progress, WIA error mapping, and STA runner tests passed.");
 
 static async Task StopOnFirstFailureStopsLaterPages()
 {
@@ -171,4 +173,28 @@ static string CreateTempBmp(byte[] bytes)
     var path = Path.Combine(Path.GetTempPath(), $"portsaid-bmp-test-{Guid.NewGuid():N}.bmp");
     File.WriteAllBytes(path, bytes);
     return path;
+}
+
+static void ProgressReporterClampsAndDeduplicates()
+{
+    var values = new List<int>();
+    var reporter = new WiaProgressReporter(new InlineProgress<int>(values.Add));
+    reporter.Report(-10);
+    reporter.Report(0);
+    reporter.Report(45);
+    reporter.Report(45);
+    reporter.Report(140);
+    Assert(values.SequenceEqual(new[] { 0, 45, 100 }), "Progress must be clamped and duplicate percentages suppressed.");
+}
+
+static void WiaErrorMessagesIdentifyPaperJam()
+{
+    var ex = new System.Runtime.InteropServices.COMException("driver error", unchecked((int)0x80210002));
+    var message = WiaErrorMessages.Describe(ex);
+    Assert(message.Contains("انحشار ورق", StringComparison.Ordinal), "WIA paper-jam HRESULT must produce an actionable Arabic message.");
+}
+
+sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+{
+    public void Report(T value) => report(value);
 }
