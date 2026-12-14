@@ -27,7 +27,7 @@ python tools/omr/validate.py --reference path/to/reference_marks.csv --predictio
 python -m unittest discover -s tools/omr -p "test_*.py"
 ```
 
-يصدر البرنامج `summary.json` و`question_level_validation.csv`، ويفصل النتائج إلى مجموعتي SYNTHETIC وFIELD ولا يجمعهما في مؤشر واحد. المقاييس تشمل التطابق الدقيق على مستوى السؤال للحالات المرجعية المحددة، ومقاييس اختيار العلامة (sensitivity/recall, specificity, precision, F1) عند توفر الاختيارات المرجعية والمقروءة.
+يصدر البرنامج `summary.json` و`question_level_validation.csv`، ويفصل النتائج إلى مجموعتي SYNTHETIC وFIELD ولا يجمعهما في مؤشر واحد. يُحسب التطابق الدقيق بمقارنة حالة السؤال ومجموعة الاختيارات المحددة فعلًا؛ وفي حالة ANSWER تُقارن الإجابة أيضًا. لا يكفي تطابق MULTIPLE وحده إذا اختلفت الفقاعات المحددة. وتشمل المقاييس التطابق الدقيق على مستوى السؤال للحالات المرجعية المحددة، ومقاييس اختيار العلامة (sensitivity/recall, specificity, precision, F1) عند توفر الاختيارات المرجعية والمقروءة.
 
 ## تفسير النتائج والقيود
 - لا تدخل حالات المرجع REVIEW في مقام التطابق الدقيق؛ وتظل ظاهرة في توزيع الحالات.
