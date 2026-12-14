@@ -10,7 +10,7 @@
 ينبغي أن يكون JSON موثقًا ومعتمدًا خارج المستودع، وأن يتضمن:
 - `criteria_id`, `approved_by`, `approval_reference`, `approved_at`.
 - `template_id` و`template_version` المطابقين تمامًا لبيانات الاختبار.
-- لكل ماسح: `scanner_code`, `scanner_model`, `min_test_sheets`, `min_scored_questions`, `max_silent_misreads`, `min_registration_success_rate`, `max_review_or_nonanswer_rate`.
+- لكل ماسح: `scanner_code`, `scanner_model`, `min_test_sheets`, `min_scored_questions`, `max_silent_misreads`, `min_registration_success_rate`, `max_review_or_nonanswer_rate`، و`min_sheets_per_stratum`، و`required_strata` التي تحدد الأبعاد والقيم المطلوب تمثيلها في TEST.\n- يجب أن يحدد القرار الجامعي صراحةً الحد الأدنى للعينة داخل كل طبقة مطلوبة؛ الأداة لا تفترضه.
 
 هذه الحقول لا تحمل قيمًا افتراضية في الكود؛ الجهة المعتمدة هي التي تحدد القيم. لا تضع بيانات اعتماد أو أسماء طلاب في الملف.
 
