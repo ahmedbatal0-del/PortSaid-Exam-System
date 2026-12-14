@@ -39,7 +39,9 @@ jobs:
       - run: python -m unittest discover -s tools/omr -p "test_*.py"
       - name: Verify scanner benchmark and readiness criteria tools
         run: python -m unittest tools.omr.test_scanner_quality_benchmark tools.omr.test_scanner_readiness
-      - name: Verify unified scanner comparison report\n        run: python -m unittest tools.omr.test_scanner_comparison_report\n      - name: Generate synthetic OMR validation report
+      - name: Verify unified scanner comparison report
+        run: python -m unittest tools.omr.test_scanner_comparison_report
+      - name: Generate synthetic OMR validation report
         run: python tools/omr/synthetic_fixtures.py --out reports/omr/synthetic-mixed
       - name: Generate threshold diagnostics
         run: |
