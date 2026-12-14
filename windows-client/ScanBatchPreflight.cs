@@ -44,9 +44,14 @@ internal static class ScanBatchPreflight
             string hash;
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                var read = stream.Read(header);
-                if (read < 3)
-                    throw new InvalidDataException($"تعذر قراءة ترويسة الصورة: {info.Name}");
+                try
+                {
+                    stream.ReadExactly(header);
+                }
+                catch (EndOfStreamException)
+                {
+                    throw new InvalidDataException($"ترويسة الصورة غير مكتملة: {info.Name}");
+                }
 
                 stream.Position = 0;
                 hash = Convert.ToHexString(SHA256.HashData(stream));
