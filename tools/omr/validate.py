@@ -129,8 +129,20 @@ def main() -> int:
             panswer = pred["predicted_answer"] if pred else ""
             refstatus = ref["reference_status"]
             is_determinate = refstatus in {"ANSWER", "BLANK", "MULTIPLE"}
-            matched = (pred is not None and pstatus == refstatus and
-                       (refstatus != "ANSWER" or panswer == ref["reference_answer"]))
+            pred_marks = options(pred.get("marked_options", "")) if pred else set()
+            ref_marks = options(ref.get("reference_marked_options", ""))
+            matched = (
+                pred is not None
+                and pstatus == refstatus
+                and (
+                    refstatus == "REVIEW"
+                    or pred_marks == ref_marks
+                )
+                and (
+                    refstatus != "ANSWER"
+                    or panswer == ref["reference_answer"]
+                )
+            )
             counts[f"reference_{refstatus.lower()}"] += 1
             counts[f"prediction_{pstatus.lower()}"] += 1
             status_confusion[f"{refstatus}->{pstatus}"] += 1
