@@ -67,6 +67,10 @@ def summarize(rows: list[dict], question_rows: list[dict]) -> dict:
     exact = sum(r["exact_match"] == "true" for r in scored)
     review = sum(r["predicted_status"] in {"REVIEW", "MULTIPLE", "BLANK", "MISSING"}
                  for r in question_rows)
+    silent_misreads = sum(
+        r["predicted_status"] == "ANSWER" and r["exact_match"] == "false"
+        for r in question_rows
+    )
     return {
         "sheet_count": len(rows),
         "capture_status_counts": capture_counts,
@@ -98,6 +102,9 @@ def summarize(rows: list[dict], question_rows: list[dict]) -> dict:
             "exact_match_rate": round(exact / len(scored), 6) if scored else None,
             "review_or_nonanswer_count": review,
             "review_or_nonanswer_rate": round(review / len(question_rows), 6)
+                if question_rows else None,
+            "silent_misread_count": silent_misreads,
+            "silent_misread_rate": round(silent_misreads / len(question_rows), 6)
                 if question_rows else None,
         },
         "interpretation": (
