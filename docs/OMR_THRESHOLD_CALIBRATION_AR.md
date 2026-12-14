@@ -16,8 +16,8 @@
 
 ## المدخلات المطلوبة
 1. Manifest صحيح وفق `validate_field_manifest.py` ويحتوي FIELD فقط، مع تقسيم CALIBRATION/TEST على مستوى `group_split_key`.
-2. CSV للمرجع البشري المستقل، بالأعمدة:
-   `sheet_id,question_no,reference_status,reference_answer,reference_marked_options,option_labels,dataset_type,split`.
+2. CSV للمرجع البشري المستقل، بالأعمدة المسموح بها فقط:
+   `sheet_id,question_no,reference_status,reference_answer,reference_marked_options,option_labels,dataset_type`، مع `split` اختياري. ترفض الأداة أي عمود إضافي، بما في ذلك أعمدة الهوية.
 3. مجلد آمن محلي للصور المحاذاة مسبقًا، باسم `{sheet_id}.png` أو `.tif` أو `.jpg`.
 4. ملف layout JSON معتمد المراجعة يطابق قالبًا واحدًا وإصدارًا واحدًا في مجموعة المعايرة.
 
