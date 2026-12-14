@@ -102,6 +102,7 @@ class ScannerReadinessTests(unittest.TestCase):
         failed = {check["criterion"] for check in result["scanner_results"][0]["checks"]
                   if not check["passed"]}
         self.assertIn("all_manifest_sheets_have_metrics", failed)
+        self.assertEqual(result["overall_status"], "INSUFFICIENT_EVIDENCE")
 
     def test_template_mismatch_returns_not_assessed(self):
         self.benchmark["template_scopes"][0]["template_version"] = "2"
