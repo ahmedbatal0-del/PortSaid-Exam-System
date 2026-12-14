@@ -5,10 +5,12 @@ await ContinuePolicyAttemptsLaterPages();
 await SuccessfulBatchHasNoFailures();
 await EmptyBatchHasZeroCounts();
 await CancellationStopsImmediately();
+await StaRunnerUsesStaApartment();
+await StaRunnerPropagatesExceptions();
 BmpValidationAcceptsValidHeader();
 BmpValidationRejectsShortFile();
 BmpValidationRejectsWrongSignature();
-Console.WriteLine("All ScanBatchUploadPolicy tests passed.");
+Console.WriteLine("All scanner client policy, BMP validation, and STA runner tests passed.");
 
 static async Task StopOnFirstFailureStopsLaterPages()
 {
@@ -109,6 +111,26 @@ static async Task CancellationStopsImmediately()
 
     Assert(cancelled, "Cancellation must propagate to the caller.");
     Assert(attempted.SequenceEqual(new[] { "page-1", "page-2" }), "Cancellation must stop before subsequent pages.");
+}
+
+static async Task StaRunnerUsesStaApartment()
+{
+    var apartment = await StaThreadRunner.RunAsync(() => Thread.CurrentThread.GetApartmentState());
+    Assert(apartment == ApartmentState.STA, "WIA acquisition runner must execute on a dedicated STA thread.");
+}
+
+static async Task StaRunnerPropagatesExceptions()
+{
+    var propagated = false;
+    try
+    {
+        await StaThreadRunner.RunAsync<int>(() => throw new InvalidOperationException("simulated STA failure"));
+    }
+    catch (InvalidOperationException ex) when (ex.Message == "simulated STA failure")
+    {
+        propagated = true;
+    }
+    Assert(propagated, "STA runner must propagate worker exceptions to the caller.");
 }
 
 static void BmpValidationAcceptsValidHeader()
