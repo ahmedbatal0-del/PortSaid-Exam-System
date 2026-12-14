@@ -74,7 +74,7 @@
 ## 9. الملفات المستخدمة
 - `field_validation_manifest.template.csv`: بيانات وصفية مجهلة على مستوى الورقة/جلسة المسح.
 - `reference_marks.template.csv`: مرجع العلامات المستقل على مستوى السؤال.
-- `tools/omr/validate.py`: مقارنة تنبؤات المحرك بالمرجع البشري.
+- `tools/omr/validate.py`: مقارنة تنبؤات المحرك بالمرجع البشري.\n- `tools/omr/validate_field_manifest.py`: التحقق من أعمدة manifest المسموح بها، والحقول الإلزامية، وتكرار معرف الورقة، وتسرب مجموعة المشارك بين CALIBRATION وTEST. الأداة لا تثبت إخفاء الهوية ولا تفحص الصور.
 - `docs/OMR_VALIDATION_AR.md`: تفاصيل صيغ CSV والمقاييس.
 
 ## 10. سجل الاعتماد
