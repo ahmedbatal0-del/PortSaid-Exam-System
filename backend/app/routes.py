@@ -1557,6 +1557,74 @@ def get_omr_review_queue(
             "total_flagged_count": len(rows)}
 
 
+@router.get("/exams/{exam_id}/omr-quality-summary")
+def get_omr_quality_summary(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "reviewer")),
+):
+    """Descriptive OMR workflow indicators for the latest non-failed run per sheet."""
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT faculty_id FROM exams WHERE id=%s", (exam_id,))
+        exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+        cur.execute(
+            """WITH latest_runs AS (
+                   SELECT DISTINCT ON (r.answer_sheet_id) r.id
+                   FROM omr_processing_runs r
+                   JOIN answer_sheets s ON s.id=r.answer_sheet_id
+                   WHERE s.exam_id=%s
+                     AND r.processing_status IN ('completed','review_required')
+                   ORDER BY r.answer_sheet_id, r.started_at DESC, r.created_at DESC
+               ), latest_decisions AS (
+                   SELECT DISTINCT ON (e.question_result_id)
+                          e.question_result_id, e.decision
+                   FROM omr_review_events e
+                   JOIN omr_question_results q ON q.id=e.question_result_id
+                   JOIN latest_runs lr ON lr.id=q.run_id
+                   ORDER BY e.question_result_id, e.created_at DESC, e.id DESC
+               )
+               SELECT COUNT(*) AS total_questions,
+                      COUNT(*) FILTER (WHERE q.result_status='ANSWER') AS machine_answer_count,
+                      COUNT(*) FILTER (WHERE q.result_status='BLANK') AS blank_count,
+                      COUNT(*) FILTER (WHERE q.result_status='MULTIPLE') AS multiple_count,
+                      COUNT(*) FILTER (WHERE q.result_status='REVIEW') AS review_count,
+                      COUNT(*) FILTER (WHERE q.result_status <> 'ANSWER'
+                                        AND q.reviewed_at IS NULL) AS pending_review_count,
+                      COUNT(*) FILTER (WHERE q.reviewed_at IS NOT NULL) AS reviewed_count,
+                      COUNT(*) FILTER (WHERE ld.decision='accepted') AS accepted_count,
+                      COUNT(*) FILTER (WHERE ld.decision='corrected') AS corrected_count,
+                      COUNT(*) FILTER (WHERE ld.decision='marked_blank') AS marked_blank_count,
+                      COUNT(*) FILTER (WHERE q.reviewed_at IS NOT NULL
+                                        AND COALESCE(q.predicted_answer,'') <>
+                                            COALESCE(q.reviewed_answer,'')) AS changed_count,
+                      COUNT(*) FILTER (WHERE q.reviewed_at IS NOT NULL
+                                        AND COALESCE(q.predicted_answer,'') =
+                                            COALESCE(q.reviewed_answer,'')) AS unchanged_count,
+                      AVG(q.confidence) AS mean_engine_confidence
+               FROM omr_question_results q
+               JOIN latest_runs lr ON lr.id=q.run_id
+               LEFT JOIN latest_decisions ld ON ld.question_result_id=q.id""",
+            (exam_id,),
+        )
+        summary = cur.fetchone()
+    data = dict(summary)
+    reviewed = int(data["reviewed_count"] or 0)
+    changed = int(data["changed_count"] or 0)
+    data["reviewed_agreement_rate"] = (
+        round((reviewed - changed) / reviewed, 4) if reviewed else None
+    )
+    data["mean_engine_confidence"] = (
+        round(float(data["mean_engine_confidence"]), 4)
+        if data["mean_engine_confidence"] is not None else None
+    )
+    data["interpretation_note"] = (
+        "مؤشرات وصفية لسير المراجعة وليست قياسًا معتمدًا لدقة المحرك أو معايرة الثقة."
+    )
+    return {"exam_id": exam_id, "metrics": data}
+
+
 @router.post("/omr-question-results/{result_id}/review")
 def review_omr_question(
     result_id: UUID,
