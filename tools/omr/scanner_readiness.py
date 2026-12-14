@@ -114,6 +114,8 @@ def evaluate_readiness(benchmark: dict, policy: dict | None) -> dict:
                  lambda a, b: a is not None and a == b),
                 ("test_sheet_count", observed["test_sheet_count"],
                  criteria["min_test_sheets"], lambda a, b: a is not None and a >= b),
+                ("registration_attempt_count", observed["registration_attempt_count"],
+                 criteria["min_test_sheets"], lambda a, b: a is not None and a >= b),
                 ("scored_question_count", observed["scored_question_count"],
                  criteria["min_scored_questions"], lambda a, b: a is not None and a >= b),
                 ("silent_misread_count", observed["silent_misread_count"],
