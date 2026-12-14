@@ -31,6 +31,7 @@ public sealed class MainForm : Form
     private readonly List<SessionOption> _sessions = [];
     private string? _token;
     private bool _busy;
+    private bool _suppressExamChange;
 
     public MainForm()
     {
@@ -67,8 +68,11 @@ public sealed class MainForm : Form
         _refreshButton.Click += async (_, _) => await RefreshAllAsync();
         _examBox.SelectedIndexChanged += async (_, _) =>
         {
-            if (_token is not null && _examBox.SelectedItem is ExamOption)
-                await LoadSessionsAsync();
+            if (!_suppressExamChange && _token is not null && _examBox.SelectedItem is ExamOption)
+            {
+                try { await LoadSessionsAsync(); }
+                catch (Exception ex) { AddLog($"تعذر تحميل الجلسات: {ex.Message}"); }
+            }
             UpdateActions();
         };
         _startButton.Click += async (_, _) => await StartSessionAsync();
@@ -112,7 +116,7 @@ public sealed class MainForm : Form
     private GroupBox BuildSessionPanel()
     {
         var box = new GroupBox { Text = "3) جلسة المسح", Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10) };
-        var layout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, RowCount = 2 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 4, RowCount = 3 };
         layout.Controls.Add(Caption("كود الماسح"), 0, 0);
         layout.Controls.Add(_scannerCode, 1, 0);
         layout.Controls.Add(Caption("طراز الماسح"), 2, 0);
@@ -124,7 +128,6 @@ public sealed class MainForm : Form
         layout.Controls.Add(Caption("الجلسة النشطة"), 0, 2);
         layout.Controls.Add(_sessionBox, 1, 2);
         layout.SetColumnSpan(_sessionBox, 3);
-        layout.RowCount = 3;
         box.Controls.Add(layout);
         return box;
     }
@@ -195,7 +198,7 @@ public sealed class MainForm : Form
 
     private void AddLog(string message)
     {
-        if (InvokeRequired) { BeginInvoke(() => AddLog(message)); return; }
+        if (InvokeRequired) { BeginInvoke(new Action(() => AddLog(message))); return; }
         _log.AppendText($"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}");
     }
 
@@ -216,14 +219,17 @@ public sealed class MainForm : Form
             using var response = await _http.PostAsync("api/v1/auth/token", content);
             if (!response.IsSuccessStatusCode) throw await ApiErrorAsync(response);
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            _token = json.RootElement.GetProperty("access_token").GetString();
-            if (string.IsNullOrWhiteSpace(_token)) throw new InvalidOperationException("لم يُرجع الخادم رمز دخول صالحًا.");
-            _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _token);
-            _password.Clear();
+            var issuedToken = json.RootElement.GetProperty("access_token").GetString();
+            if (string.IsNullOrWhiteSpace(issuedToken)) throw new InvalidOperationException("لم يُرجع الخادم رمز دخول صالحًا.");
+            _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", issuedToken);
             using var meResponse = await _http.GetAsync("api/v1/auth/me");
             if (!meResponse.IsSuccessStatusCode) throw await ApiErrorAsync(meResponse);
             using var me = JsonDocument.Parse(await meResponse.Content.ReadAsStringAsync());
             var role = me.RootElement.GetProperty("role").GetString() ?? "غير معروف";
+            if (role is not ("super_admin" or "university_admin" or "faculty_admin" or "exam_operator"))
+                throw new InvalidOperationException("هذا الحساب لا يملك صلاحية تشغيل جلسات المسح واستقبال الأوراق.");
+            _token = issuedToken;
+            _password.Clear();
             _status.Text = $"متصل: {me.RootElement.GetProperty("full_name").GetString()} | الصلاحية: {role}";
             _loginButton.Enabled = false;
             _username.Enabled = false;
@@ -231,7 +237,13 @@ public sealed class MainForm : Form
             AddLog("تم تسجيل الدخول. رمز الوصول محفوظ في ذاكرة البرنامج فقط.");
             await LoadExamsAsync();
         }
-        catch (Exception ex) { AddLog($"خطأ تسجيل الدخول: {ex.Message}"); MessageBox.Show(ex.Message, "تعذر تسجيل الدخول", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex)
+        {
+            _token = null;
+            _http.DefaultRequestHeaders.Authorization = null;
+            AddLog($"خطأ تسجيل الدخول: {ex.Message}");
+            MessageBox.Show(ex.Message, "تعذر تسجيل الدخول", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
         finally { SetBusy(false); }
     }
 
@@ -250,23 +262,29 @@ public sealed class MainForm : Form
         if (!response.IsSuccessStatusCode) throw await ApiErrorAsync(response);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var previous = (_examBox.SelectedItem as ExamOption)?.Id;
-        _exams.Clear();
-        foreach (var item in json.RootElement.EnumerateArray())
+        _suppressExamChange = true;
+        try
         {
-            var status = item.GetProperty("status").GetString() ?? "";
-            if (status is not ("open" or "closed")) continue;
-            _exams.Add(new ExamOption(
-                item.GetProperty("id").GetString() ?? "",
-                item.GetProperty("exam_title").GetString() ?? "امتحان دون عنوان",
-                status));
+            _exams.Clear();
+            foreach (var item in json.RootElement.EnumerateArray())
+            {
+                var status = item.GetProperty("status").GetString() ?? "";
+                if (status is not ("open" or "closed")) continue;
+                _exams.Add(new ExamOption(
+                    item.GetProperty("id").GetString() ?? "",
+                    item.GetProperty("exam_title").GetString() ?? "امتحان دون عنوان",
+                    status));
+            }
+            _examBox.DataSource = null;
+            _examBox.DataSource = _exams;
+            _examBox.DisplayMember = nameof(ExamOption.Display);
+            if (previous is not null) _examBox.SelectedItem = _exams.FirstOrDefault(x => x.Id == previous);
+            if (_examBox.SelectedIndex < 0 && _exams.Count > 0) _examBox.SelectedIndex = 0;
         }
-        _examBox.DataSource = null;
-        _examBox.DataSource = _exams;
-        _examBox.DisplayMember = nameof(ExamOption.Display);
-        if (previous is not null) _examBox.SelectedItem = _exams.FirstOrDefault(x => x.Id == previous);
-        if (_examBox.SelectedIndex < 0 && _exams.Count > 0) _examBox.SelectedIndex = 0;
+        finally { _suppressExamChange = false; }
         AddLog($"تم تحميل {_exams.Count} امتحان مفتوح/مغلق.");
         UpdateActions();
+        if (_examBox.SelectedItem is ExamOption) await LoadSessionsAsync();
     }
 
     private async Task LoadSessionsAsync()
