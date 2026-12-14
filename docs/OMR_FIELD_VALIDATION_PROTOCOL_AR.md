@@ -76,6 +76,7 @@
 - `reference_marks.template.csv`: مرجع العلامات المستقل على مستوى السؤال.
 - `tools/omr/validate.py`: مقارنة تنبؤات المحرك بالمرجع البشري.\n- `tools/omr/validate_field_manifest.py`: التحقق من أعمدة manifest المسموح بها، والحقول الإلزامية، وتكرار معرف الورقة، وتسرب مجموعة المشارك بين CALIBRATION وTEST. الأداة لا تثبت إخفاء الهوية ولا تفحص الصور.\n- `tools/omr/field_stratified_report.py`: تقرير FIELD منفصل حسب الماسح وإعدادات المسح والقلم والورق والقالب، مع فاصل cluster bootstrap لمعدل التطابق على مستوى السؤال. راجع `docs/OMR_FIELD_STRATIFIED_REPORT_AR.md` للقيود وطريقة التشغيل.
 - `tools/omr/scanner_quality_benchmark.py`: مقارنة تشغيلية للماسحات تشمل الاستقبال وتسجيل الصفحة وزمن المعالجة ونتائج القراءة البشرية المرجعية. راجع `docs/OMR_SCANNER_QUALITY_BENCHMARK_AR.md`.
+- `tools/omr/calibrate_thresholds.py`: مقارنة شبكة عتبات FIELD على CALIBRATION فقط دون فتح TEST أو تعديل إعدادات الإنتاج. راجع `docs/OMR_THRESHOLD_CALIBRATION_AR.md`.
 - `docs/OMR_VALIDATION_AR.md`: تفاصيل صيغ CSV والمقاييس.
 
 ## 10. سجل الاعتماد
