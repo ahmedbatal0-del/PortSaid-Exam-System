@@ -169,6 +169,7 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         by_scanner[(meta["scanner_code"], meta["scanner_model"])].append(item)
 
     by_condition = defaultdict(list)
+    by_scanner_split = defaultdict(list)
     for sheet, metric in metric_by_sheet.items():
         meta = manifest[sheet]
         item = dict(metric)
@@ -176,6 +177,7 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
             item[field] = meta[field]
         key = tuple(meta[field] for field in CONDITION_STRATA)
         by_condition[key].append(item)
+        by_scanner_split[(meta["scanner_code"], meta["scanner_model"], meta["split"])].append(item)
 
     report = {
         "report_type": "FIELD_SCANNER_OPERATIONAL_BENCHMARK",
@@ -187,6 +189,7 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
             [q for q in question_rows if q["sheet_id"] in metric_by_sheet],
         ),
         "by_scanner": {},
+        "by_scanner_and_split": {},
         "by_scanner_and_conditions": {},
         "condition_dimensions": list(CONDITION_STRATA),
         "limitations": [
@@ -202,6 +205,11 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         sheet_ids = {r["sheet_id"] for r in items}
         related_questions = [q for q in question_rows if q["sheet_id"] in sheet_ids]
         report["by_scanner"][f"{code} | {model}"] = summarize(items, related_questions)
+
+    for (code, model, split), items in sorted(by_scanner_split.items()):
+        sheet_ids = {r["sheet_id"] for r in items}
+        related_questions = [q for q in question_rows if q["sheet_id"] in sheet_ids]
+        report["by_scanner_and_split"][f"{code} | {model} | {split}"] = summarize(items, related_questions)
 
     for key, items in sorted(by_condition.items()):
         label = json.dumps(list(key), ensure_ascii=False)
@@ -233,6 +241,43 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
             q = metrics["question_validation"]
             writer.writerow({
                 "scanner_code": code, "scanner_model": model,
+                "sheet_count": metrics["sheet_count"],
+                "received_count": counts["RECEIVED"],
+                "rejected_count": counts["REJECTED"], "failed_count": counts["FAILED"],
+                "registration_attempt_count": metrics["registration_attempt_count"],
+                "registration_success_count": metrics["registration_success_count"],
+                "registration_success_rate": metrics["registration_success_rate"],
+                "processing_mean_ms": processing["mean"],
+                "processing_median_ms": processing["median"],
+                "processing_p95_ms": processing["p95_nearest_rank"],
+                "question_count": q["question_count"],
+                "scored_question_count": q["scored_question_count"],
+                "exact_match_count": q["exact_match_count"],
+                "exact_match_rate": q["exact_match_rate"],
+                "review_or_nonanswer_count": q["review_or_nonanswer_count"],
+                "review_or_nonanswer_rate": q["review_or_nonanswer_rate"],
+            })
+    with (output / "scanner_split_benchmark.csv").open(
+        "w", encoding="utf-8-sig", newline=""
+    ) as stream:
+        fields = [
+            "scanner_code", "scanner_model", "split", "sheet_count",
+            "received_count", "rejected_count", "failed_count",
+            "registration_attempt_count", "registration_success_count",
+            "registration_success_rate", "processing_mean_ms",
+            "processing_median_ms", "processing_p95_ms", "question_count",
+            "scored_question_count", "exact_match_count", "exact_match_rate",
+            "review_or_nonanswer_count", "review_or_nonanswer_rate",
+        ]
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        for label, metrics in report["by_scanner_and_split"].items():
+            code, model, split = label.split(" | ", 2)
+            counts = metrics["capture_status_counts"]
+            processing = metrics["processing_ms"]
+            q = metrics["question_validation"]
+            writer.writerow({
+                "scanner_code": code, "scanner_model": model, "split": split,
                 "sheet_count": metrics["sheet_count"],
                 "received_count": counts["RECEIVED"],
                 "rejected_count": counts["REJECTED"], "failed_count": counts["FAILED"],
