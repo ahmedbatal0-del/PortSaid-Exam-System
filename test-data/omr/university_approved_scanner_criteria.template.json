@@ -1,0 +1,31 @@
+{
+  "_notice": "TEMPLATE ONLY. Not approved and not usable for assessment until completed and formally approved by the competent university authority.",
+  "criteria_id": "",
+  "approved_by": "",
+  "approval_reference": "",
+  "approved_at": "",
+  "template_id": "",
+  "template_version": "",
+  "scanner_criteria": [
+    {
+      "scanner_code": "",
+      "scanner_model": "",
+      "min_test_sheets": null,
+      "min_scored_questions": null,
+      "max_silent_misreads": null,
+      "min_registration_success_rate": null,
+      "max_review_or_nonanswer_rate": null,
+      "min_sheets_per_stratum": null,
+      "required_strata": {
+        "dpi": [],
+        "color_mode": [],
+        "file_format": [],
+        "compression": [],
+        "pen_category": [],
+        "mark_condition": [],
+        "paper_condition": [],
+        "orientation_condition": []
+      }
+    }
+  ]
+}
