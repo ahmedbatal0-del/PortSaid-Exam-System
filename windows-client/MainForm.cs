@@ -489,7 +489,7 @@ public sealed class MainForm : Form
 
         var expectedPages = options.ExpectedPages;
         if (MessageBox.Show(
-            $"سيحاول البرنامج مسح {expectedPages} صفحة أحادية الوجه من وحدة ADF.\\nلن تُرفع أي صفحة إذا لم يكتمل المسح المحلي للعدد المطلوب.\\nتأكد من تحميل العدد نفسه وعدم تفعيل المسح المزدوج في تعريف الجهاز. متابعة؟",
+            $"سيحاول البرنامج مسح {expectedPages} صفحة أحادية الوجه من وحدة ADF.\nلن تُرفع أي صفحة إذا لم يكتمل المسح المحلي للعدد المطلوب.\nتأكد من تحميل العدد نفسه وعدم تفعيل المسح المزدوج في تعريف الجهاز. متابعة؟",
             "تأكيد مسح دفعة ADF", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
 
