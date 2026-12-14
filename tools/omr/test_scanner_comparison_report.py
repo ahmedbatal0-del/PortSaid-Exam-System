@@ -20,7 +20,7 @@ def benchmark():
             "SCN-A | Model A | CALIBRATION": {
                 "manifest_sheet_count": 2, "metrics_sheet_count": 2,
                 "missing_metrics_sheet_count": 0, "registration_attempt_count": 2,
-                "registration_success_rate": 1.0,
+                "registration_success_rate": None,
                 "question_validation": {
                     "question_count": 40, "scored_question_count": 40,
                     "exact_match_rate": 0.975, "silent_misread_count": 1,
