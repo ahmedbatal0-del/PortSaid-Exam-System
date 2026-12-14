@@ -1213,7 +1213,7 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
             f"/api/v1/scan-sessions/{session_id}", headers=headers
         )
         assert details.status_code == 200, details.text
-        assert details.json()["session"]["operator_id"] == user_id
+        assert details.json()["session"]["operator_id"] == str(user_id)
         assert details.json()["sheet_count"] == 0
 
         completed = client.post(
