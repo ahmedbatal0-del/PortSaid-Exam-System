@@ -392,7 +392,7 @@ public sealed class MainForm : Form
         {
             temporaryImagePath = Path.Combine(
                 Path.GetTempPath(), $"portsaid-scan-{Guid.NewGuid():N}.png");
-            var acquisition = new WiaScannerAcquisition();
+            IScannerAcquisition acquisition = new WiaScannerAcquisition();
             if (!acquisition.TryAcquireSinglePage(temporaryImagePath))
             {
                 AddLog("ألغى المستخدم عملية المسح من نافذة WIA.");
