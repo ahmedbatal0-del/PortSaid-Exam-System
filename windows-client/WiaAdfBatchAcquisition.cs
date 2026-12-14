@@ -17,6 +17,7 @@ internal static class WiaAdfBatchAcquisition
     private const int WiaIpsDocumentHandlingSelect = 3088;
     private const int WiaIpsPages = 3096;
     private const int WiaFrontOnly = 0x00000020;
+    private const int WiaTransferMsgStatus = 1;
     private const int WiaTransferMsgEndOfTransfer = 3;
     private static readonly Guid FeederCategory = new("FE131934-F84C-42AD-8DA4-6129CDDD7288");
 
@@ -24,7 +25,7 @@ internal static class WiaAdfBatchAcquisition
     /// Returns null when the operator cancels device selection. Otherwise returns exactly
     /// expectedPages PNG files, or throws and removes all partial output.
     /// </summary>
-    public static IReadOnlyList<string>? Acquire(string destinationDirectory, int expectedPages, CancellationToken cancellationToken)
+    public static IReadOnlyList<string>? Acquire(string destinationDirectory, int expectedPages, CancellationToken cancellationToken, IProgress<int>? progress = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (expectedPages is < 1 or > 500)
@@ -122,7 +123,7 @@ internal static class WiaAdfBatchAcquisition
                 throw new InvalidOperationException("تعذر الحصول على IWiaTransfer من عنصر ADF.");
 
             cancellationToken.ThrowIfCancellationRequested();
-            callback = new WiaTransferCallback(destinationDirectory, expectedPages, transfer, cancellationToken);
+            callback = new WiaTransferCallback(destinationDirectory, expectedPages, transfer, cancellationToken, progress);
             var transferHresult = transfer.Download(0, callback);
             if (callback.CancelFailureHresult != 0)
                 throw new COMException(
@@ -316,16 +317,18 @@ internal static class WiaAdfBatchAcquisition
         private readonly int _expectedPages;
         private readonly IWiaTransfer _transfer;
         private readonly CancellationToken _cancellationToken;
+        private readonly WiaProgressReporter _progress;
         private int _cancelIssued;
         private readonly List<IStream> _streams = [];
         private readonly List<string> _pageFiles = [];
         public WiaTransferCallback(string destinationDirectory, int expectedPages,
-            IWiaTransfer transfer, CancellationToken cancellationToken)
+            IWiaTransfer transfer, CancellationToken cancellationToken, IProgress<int>? progress)
         {
             _destinationDirectory = destinationDirectory;
             _expectedPages = expectedPages;
             _transfer = transfer;
             _cancellationToken = cancellationToken;
+            _progress = new WiaProgressReporter(progress);
         }
 
         public IReadOnlyList<string> PageFiles => _pageFiles;
@@ -358,8 +361,13 @@ internal static class WiaAdfBatchAcquisition
                 return 0; // S_OK; the device transfer has been asked to cancel.
             }
 
-            if (parameters.Message == WiaTransferMsgEndOfTransfer)
+            if (parameters.Message == WiaTransferMsgStatus)
+                _progress.Report(parameters.PercentComplete);
+            else if (parameters.Message == WiaTransferMsgEndOfTransfer)
+            {
                 TransferCompleted = true;
+                _progress.Report(100);
+            }
 
             return 0; // S_OK
         }
