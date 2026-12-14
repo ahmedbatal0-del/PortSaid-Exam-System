@@ -1618,10 +1618,12 @@ def list_received_answer_sheets(
         enforce_faculty_scope(user, exam["faculty_id"])
         cur.execute(
             """SELECT s.id AS answer_sheet_id, s.status, s.received_at,
+                      s.scan_batch_id, b.scanner_code, b.scanner_model,
                       st.student_code, st.full_name,
                       latest.id AS latest_run_id, latest.processing_status AS latest_run_status
                FROM answer_sheets s
                JOIN students st ON st.id=s.student_id
+               LEFT JOIN scan_batches b ON b.id=s.scan_batch_id
                LEFT JOIN LATERAL (
                    SELECT id, processing_status FROM omr_processing_runs
                    WHERE answer_sheet_id=s.id ORDER BY created_at DESC LIMIT 1
