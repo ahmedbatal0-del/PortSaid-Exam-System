@@ -141,7 +141,8 @@ def main() -> int:
             detail_rows.append({
                 "dataset_type": dataset, "sheet_id": key[0], "question_no": key[1],
                 "reference_status": refstatus, "reference_answer": ref["reference_answer"],
-                "reference_marked_options": ref["reference_marked_options"],\n                "option_labels": ref["option_labels"],
+                "reference_marked_options": ref["reference_marked_options"],
+                "option_labels": ref["option_labels"],
                 "predicted_status": pstatus, "predicted_answer": panswer,
                 "predicted_marked_options": pred.get("marked_options", "") if pred else "",
                 "exact_match": str(matched).lower() if is_determinate else "not_scored",
