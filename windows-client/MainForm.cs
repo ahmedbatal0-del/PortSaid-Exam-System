@@ -418,32 +418,6 @@ public sealed class MainForm : Form
         }
     }
 
-    private static string ValidateScanImage(string path)
-    {
-        var info = new FileInfo(path);
-        if (!info.Exists) throw new FileNotFoundException("ملف الصورة غير موجود.", path);
-        if (info.Length < 8) throw new InvalidDataException("ملف الصورة أصغر من الحد الأدنى أو تالف.");
-        if (info.Length > MaxScanImageBytes)
-            throw new InvalidDataException($"حجم الصورة يتجاوز الحد الآمن للعميل (10 MiB): {info.Name}");
-
-        Span<byte> header = stackalloc byte[8];
-        using (var file = File.OpenRead(path))
-        {
-            var read = file.Read(header);
-            if (read < 3) throw new InvalidDataException("تعذر قراءة ترويسة الصورة.");
-        }
-
-        var extension = Path.GetExtension(path);
-        var isPng = header.SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
-        var isJpeg = header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF;
-
-        if (isPng && extension.Equals(".png", StringComparison.OrdinalIgnoreCase)) return "image/png";
-        if (isJpeg && (extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase))) return "image/jpeg";
-
-        throw new InvalidDataException("صيغة الصورة الفعلية لا تطابق امتداد الملف. المسموح PNG أو JPEG فقط.");
-    }
-
     private async Task UploadPathsAsync(string[] paths, bool manageBusy, bool confirm)
     {
         if (_examBox.SelectedItem is not ExamOption exam || _sessionBox.SelectedItem is not SessionOption session) return;
@@ -452,33 +426,46 @@ public sealed class MainForm : Form
             $"سيتم إرسال {paths.Length} صورة بالتتابع إلى الخادم. يجب أن تحمل كل صورة QR صالحًا غير مستخدم. متابعة؟",
             "تأكيد استقبال الأوراق", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
+        IReadOnlyList<PreparedScanImage> prepared;
+        try
+        {
+            prepared = ScanBatchPreflight.Prepare(paths, MaxScanImageBytes);
+            AddLog($"اجتاز الفحص المبدئي {prepared.Count} صورة؛ لم يبدأ الرفع قبل التحقق من الدفعة كاملة.");
+        }
+        catch (Exception ex)
+        {
+            AddLog($"أُوقفت الدفعة قبل الرفع بسبب فشل الفحص المبدئي: {ex.Message}");
+            MessageBox.Show(ex.Message, "فشل الفحص المبدئي للدفعة", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
         if (manageBusy) SetBusy(true);
         var accepted = 0;
         var rejected = 0;
         try
         {
-            for (var index = 0; index < paths.Length; index++)
+            for (var index = 0; index < prepared.Count; index++)
             {
-                var path = paths[index];
+                var image = prepared[index];
+                var path = image.Path;
                 try
                 {
-                    var mediaType = ValidateScanImage(path);
                     await using var stream = File.OpenRead(path);
                     using var multipart = new MultipartFormDataContent();
                     var fileContent = new StreamContent(stream);
-                    fileContent.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
+                    fileContent.Headers.ContentType = new MediaTypeHeaderValue(image.MediaType);
                     multipart.Add(fileContent, "file", Path.GetFileName(path));
                     multipart.Add(new StringContent(session.Id), "scan_batch_id");
                     using var response = await _http.PostAsync(
                         $"api/v1/exams/{Uri.EscapeDataString(exam.Id)}/answer-sheets/intake", multipart);
                     if (!response.IsSuccessStatusCode) throw await ApiErrorAsync(response);
                     accepted++;
-                    AddLog($"[{index + 1}/{paths.Length}] قُبلت الورقة: {Path.GetFileName(path)}");
+                    AddLog($"[{index + 1}/{prepared.Count}] قُبلت الورقة: {Path.GetFileName(path)}");
                 }
                 catch (Exception ex)
                 {
                     rejected++;
-                    AddLog($"[{index + 1}/{paths.Length}] رُفضت {Path.GetFileName(path)}: {ex.Message}");
+                    AddLog($"[{index + 1}/{prepared.Count}] رُفضت {Path.GetFileName(path)}: {ex.Message}");
                 }
             }
             await LoadSessionsAsync();
