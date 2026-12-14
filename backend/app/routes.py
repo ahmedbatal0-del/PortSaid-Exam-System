@@ -1291,7 +1291,7 @@ async def receive_answer_sheet(
     try:
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
-                """SELECT sheet.id, sheet.student_id, sheet.status,
+                """SELECT sheet.id, sheet.student_id, sheet.status, sheet.template_id,
                           sheet.identity_token_hash, exam.faculty_id,
                           exam.status AS exam_status, student.is_active,
                           student.faculty_id AS student_faculty_id
