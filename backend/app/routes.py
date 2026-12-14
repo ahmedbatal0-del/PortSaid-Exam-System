@@ -1552,8 +1552,9 @@ def get_omr_review_queue(
         rows = cur.fetchall()
     pending_count = sum(1 for row in rows if row["reviewed_at"] is None)
     reviewed_count = len(rows) - pending_count
-    return {"exam_id": exam_id, "items": rows, "count": len(rows),
-            "pending_count": pending_count, "reviewed_count": reviewed_count}
+    return {"exam_id": exam_id, "items": rows, "count": pending_count,
+            "pending_count": pending_count, "reviewed_count": reviewed_count,
+            "total_flagged_count": len(rows)}
 
 
 @router.post("/omr-question-results/{result_id}/review")
