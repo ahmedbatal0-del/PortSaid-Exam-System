@@ -198,7 +198,10 @@ public sealed class MainForm : Form
             throw new InvalidOperationException("عنوان API غير صالح. استخدم http أو https.");
         if (uri.Scheme != Uri.UriSchemeHttps && uri.Host is not ("localhost" or "127.0.0.1" or "::1"))
             throw new InvalidOperationException("الاتصال بخادم بعيد يتطلب HTTPS. يسمح بـHTTP للتطوير المحلي فقط.");
-        _http.BaseAddress = uri;
+        if (_http.BaseAddress is null)
+            _http.BaseAddress = uri;
+        else if (_http.BaseAddress != uri)
+            throw new InvalidOperationException("تم بدء الاتصال بعنوان خادم مختلف. أغلق البرنامج وأعد تشغيله لتغيير عنوان API.");
     }
 
     private void AddLog(string message)
