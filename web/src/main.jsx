@@ -54,6 +54,8 @@ function App() {
   const [scanZoom, setScanZoom] = useState(1);
   const [reviewChoices, setReviewChoices] = useState({});
   const [omrBusy, setOmrBusy] = useState(false);
+  const [scannerReport, setScannerReport] = useState(null);
+  const [scannerReportName, setScannerReportName] = useState('');
 
   async function request(path, options = {}) {
     const response = await fetch(`${API}${path}`, {
@@ -267,6 +269,28 @@ function App() {
   }
 
 
+  async function importScannerComparison(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (parsed.report_type !== 'FIELD_OMR_SCANNER_COMPARISON' || parsed.dataset_type !== 'FIELD' || !Array.isArray(parsed.scanner_comparison) || !parsed.coverage) {
+        throw new Error('الملف ليس تقرير مقارنة ماسحات ميدانيًا معتمد البنية.');
+      }
+      setScannerReport(parsed);
+      setScannerReportName(file.name);
+      setNotice(parsed.evidence_status === 'NO_FIELD_EVIDENCE'
+        ? 'تم تحميل التقرير، لكنه لا يحتوي على سجلات أداء ميدانية. لن تظهر مقارنة أداء.'
+        : 'تم تحميل تقرير المقارنة الميداني محليًا للعرض.');
+    } catch (error) {
+      setScannerReport(null);
+      setScannerReportName('');
+      setNotice(error instanceof SyntaxError ? 'ملف JSON غير صالح.' : error.message);
+    } finally {
+      event.target.value = '';
+    }
+  }
+
   async function loadOmrWorkspace(examId) {
     setOmrExam(examId);
     setReceivedSheets([]); setReviewQueue([]); setOmrMetrics(null); setSelectedScan(''); setSelectedReviewItem(null); setScanPreviewUrl('');
@@ -313,6 +337,7 @@ function App() {
     ['exams', 'إدارة الامتحانات', ClipboardList],
     ['scanning', 'المسح واستقبال الأوراق', FileSpreadsheet],
     ['omr-review', 'مراجعة OMR', ClipboardCheck],
+    ['scanner-comparison', 'مقارنة الماسحات', Activity],
     ['reports', 'التقارير والنتائج', Activity],
     ['settings', 'الإعدادات', Settings]
   ];
@@ -427,6 +452,41 @@ function App() {
             </article>;
           })}</div>}
           <div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه مهم</b><p>هذه الشاشة تحفظ نتائج OMR وقرارات المراجعين فقط. لا تنشئ درجات نهائية ولا تنشر نتائج للطلاب. يلزم التحقق من صورة المسح ومطابقة القراءة يدويًا قبل أي إجراء لاحق.</p></div></div>
+        </section>}
+        {active === 'scanner-comparison' && <section className="panel">
+          <div className="panel-head"><div><h3>مقارنة أداء ماسحات OMR</h3><p>حمّل ملف field_omr_scanner_comparison.json الناتج من أداة التقرير الموحد. تتم القراءة داخل المتصفح ولا تُرفع الصورة أو البيانات إلى الخادم.</p></div></div>
+          <div className="scanner-report-import">
+            <label className="field"><span>ملف تقرير المقارنة (JSON)</span><input type="file" accept="application/json,.json" onChange={importScannerComparison}/></label>
+            {scannerReport && <button type="button" className="text-button" onClick={()=>{setScannerReport(null);setScannerReportName('');}}>مسح التقرير المحمّل</button>}
+          </div>
+          {scannerReport && <>
+            <div className="scanner-report-meta">
+              <span><b>الملف:</b> {scannerReportName}</span>
+              <span><b>نوع البيانات:</b> FIELD</span>
+              <span><b>حالة الدليل:</b> {scannerReport.evidence_status === 'FIELD_EVIDENCE_PRESENT' ? 'توجد سجلات ميدانية' : 'لا توجد سجلات ميدانية'}</span>
+            </div>
+            <div className="omr-quality-grid scanner-coverage">
+              <div className="quality-metric"><small>أوراق manifest</small><strong>{scannerReport.coverage.manifest_sheet_count ?? 0}</strong></div>
+              <div className="quality-metric"><small>أوراق لها سجلات تشغيل</small><strong>{scannerReport.coverage.metrics_sheet_count ?? 0}</strong></div>
+              <div className="quality-metric"><small>سجلات تشغيل مفقودة</small><strong>{scannerReport.coverage.missing_metrics_sheet_count ?? 0}</strong></div>
+              <div className="quality-metric"><small>مجموعات ماسح × split</small><strong>{scannerReport.coverage.scanner_split_group_count ?? 0}</strong></div>
+            </div>
+            {scannerReport.evidence_status === 'FIELD_EVIDENCE_PRESENT' ? <>
+              <h3 className="subheading">مقارنة الماسحات حسب مجموعة الاختبار</h3>
+              <DataTable headers={['كود الماسح','الطراز','المجموعة','أوراق العينة','سجلات التشغيل','المفقود','نجاح التسجيل','تطابق السؤال','أخطاء صامتة','إحالة للمراجعة','P95 ms']} rows={scannerReport.scanner_comparison.map(row=>[
+                row.scanner_code, row.scanner_model, row.split, row.manifest_sheet_count ?? 0,
+                row.metrics_sheet_count ?? 0, row.missing_metrics_sheet_count ?? 0,
+                row.registration_success_rate == null ? '—' : (Number(row.registration_success_rate)*100).toFixed(1)+'%',
+                row.exact_match_rate == null ? '—' : (Number(row.exact_match_rate)*100).toFixed(1)+'%',
+                row.silent_misread_count ?? '—',
+                row.review_or_nonanswer_rate == null ? '—' : (Number(row.review_or_nonanswer_rate)*100).toFixed(1)+'%',
+                row.processing_p95_ms ?? '—'
+              ])}/>
+              <div className="scanner-report-note"><b>أبعاد ظروف المسح المسجلة:</b> {(scannerReport.condition_dimensions || []).join('، ') || 'غير محددة'}.</div>
+            </> : <div className="empty-state compact"><p>التقرير لا يحتوي على سجلات FIELD قابلة للمقارنة. لن تُعرض بيانات SYNTHETIC على أنها أداء ميداني.</p></div>}
+            <div className="security-note"><ShieldCheck size={20}/><div><b>ضوابط قراءة التقرير</b><p>تُعرض CALIBRATION وTEST كمجموعتين منفصلتين. لا تُستخدم النتائج الإجمالية الوصفية لترتيب الماسحات أو اختيار العتبات. وجود بيانات ميدانية لا يعني اعتماد الماسح أو التصريح باستخدامه في امتحان رسمي.</p></div></div>
+          </>}
+          {!scannerReport && <div className="empty-state compact"><p>لم يتم تحميل تقرير بعد. أنشئ التقرير الموحد من ملفات نتائج التحقق الميداني ثم اختر ملف JSON هنا.</p></div>}
         </section>}
         {active === 'settings' && <section className="panel empty-state"><div className="empty-icon"><Settings size={30}/></div><h3>{title}</h3><p>هذه الوحدة ضمن مراحل التطوير التالية. لن يتم تفعيل المسح أو اعتماد النتائج قبل إتمام المعايرة والاختبارات والصلاحيات.</p><span className="tag">قيد التطوير</span></section>}
         <footer>جامعة بورسعيد · نظام التصحيح الإلكتروني الذكي <span>نسخة التطوير 0.1</span></footer>
