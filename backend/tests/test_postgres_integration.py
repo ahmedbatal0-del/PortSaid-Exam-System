@@ -894,3 +894,214 @@ def test_approved_answer_sheet_template_cannot_be_changed_or_deleted(test_databa
     with pytest.raises(psycopg.errors.RaiseException):
         with psycopg.connect(test_database_url) as connection:
             connection.execute("DELETE FROM answer_sheet_templates WHERE id = %s", (template_id,))
+
+
+def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
+    test_database_url, monkeypatch, tmp_path
+):
+    import hashlib
+    import json
+
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.answer_sheet_storage_dir", tmp_path)
+
+    faculty_code = f"OMR-{uuid.uuid4().hex[:10]}"
+    username = f"omr-review-{uuid.uuid4().hex}"
+    password = "synthetic-omr-review-password"
+    student_code = f"OMR-STU-{uuid.uuid4().hex[:10]}"
+    scan_bytes = b"synthetic OMR scan bytes for integration test"
+    scan_name = f"{uuid.uuid4().hex}.png"
+    (tmp_path / scan_name).write_bytes(scan_bytes)
+
+    layout = {
+        "coordinate_system": "normalized",
+        "page": {"width_mm": 210.0, "height_mm": 297.0},
+        "fiducials": [
+            {"id": "tl", "roi": [0.01, 0.01, 0.025, 0.025]},
+            {"id": "tr", "roi": [0.965, 0.01, 0.025, 0.025]},
+            {"id": "bl", "roi": [0.01, 0.965, 0.025, 0.025]},
+            {"id": "br", "roi": [0.965, 0.965, 0.025, 0.025]},
+        ],
+        "identity": {"qr_roi": [0.80, 0.05, 0.12, 0.12]},
+        "questions": [
+            {"question_no": number, "options": {
+                "A": [0.10, 0.20 + number * 0.08, 0.025, 0.025],
+                "B": [0.15, 0.20 + number * 0.08, 0.025, 0.025],
+                "C": [0.20, 0.20 + number * 0.08, 0.025, 0.025],
+            }} for number in range(1, 4)
+        ],
+    }
+    layout_hash = hashlib.sha256(
+        json.dumps(layout, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    image_hash = hashlib.sha256(scan_bytes).hexdigest()
+
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (faculty_code, "كلية اختبار OMR"),
+        ).fetchone()[0]
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (student_code, "طالب اصطناعي لاختبار OMR", faculty_id),
+        ).fetchone()[0]
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, hash_password(password), "Synthetic OMR Reviewer"),
+        ).fetchone()[0]
+        template_id = connection.execute(
+            """INSERT INTO answer_sheet_templates
+               (template_code, version, display_name, page_width_mm, page_height_mm,
+                orientation, reference_dpi, layout, layout_sha256, status,
+                created_by, approved_by, approved_at)
+               VALUES (%s, 1, %s, 210, 297, 'portrait', 300, %s, %s, 'approved',
+                       %s, %s, NOW()) RETURNING id""",
+            (f"OMR-TPL-{uuid.uuid4().hex[:8]}", "Synthetic OMR template",
+             psycopg.types.json.Jsonb(layout), layout_hash, user_id, user_id),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+               (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                total_marks, question_count, answer_key, answer_sheet_template_id, status)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 3, 3, %s, %s, 'open')
+               RETURNING id""",
+            (faculty_id, "Synthetic OMR course", "Synthetic OMR workflow",
+             psycopg.types.json.Jsonb({"1": "A", "2": "B", "3": "C"}), template_id),
+        ).fetchone()[0]
+        sheet_id = connection.execute(
+            """INSERT INTO answer_sheets
+               (exam_id, student_id, image_storage_key, image_sha256, template_id,
+                status, identity_verified_at, received_at)
+               VALUES (%s, %s, %s, %s, %s, 'received', NOW(), NOW())
+               RETURNING id""",
+            (exam_id, student_id, scan_name, image_hash, template_id),
+        ).fetchone()[0]
+
+    def fake_analyze_image(*args, **kwargs):
+        return [
+            {"question_no": 1, "predicted_answer": "A", "confidence": 0.99,
+             "status": "ANSWER", "review_reason": None},
+            {"question_no": 2, "predicted_answer": None, "confidence": 0.51,
+             "status": "MULTIPLE", "review_reason": "multiple_marks"},
+            {"question_no": 3, "predicted_answer": None, "confidence": 0.12,
+             "status": "BLANK", "review_reason": "no_mark"},
+        ]
+
+    monkeypatch.setattr("backend.app.routes.analyze_image", fake_analyze_image)
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        run_response = client.post(
+            f"/api/v1/answer-sheets/{sheet_id}/omr-runs", headers=headers
+        )
+        assert run_response.status_code == 201, run_response.text
+        run_data = run_response.json()
+        assert run_data["processing_status"] == "review_required"
+        assert run_data["question_count"] == 3
+        assert run_data["persisted"] is True
+        assert run_data["grades_created"] is False
+        run_id = run_data["run_id"]
+
+        queue = client.get(
+            f"/api/v1/exams/{exam_id}/omr-review-queue", headers=headers
+        )
+        assert queue.status_code == 200, queue.text
+        assert [item["question_number"] for item in queue.json()["items"]] == [2, 3]
+
+        with psycopg.connect(test_database_url) as connection:
+            answer_result_id = connection.execute(
+                """SELECT id FROM omr_question_results
+                   WHERE run_id=%s AND question_number=1""", (run_id,)
+            ).fetchone()[0]
+            multiple_result_id = connection.execute(
+                """SELECT id FROM omr_question_results
+                   WHERE run_id=%s AND question_number=2""", (run_id,)
+            ).fetchone()[0]
+            blank_result_id = connection.execute(
+                """SELECT id FROM omr_question_results
+                   WHERE run_id=%s AND question_number=3""", (run_id,)
+            ).fetchone()[0]
+
+        accepted = client.post(
+            f"/api/v1/omr-question-results/{answer_result_id}/review",
+            headers=headers, json={"decision": "accepted", "note": "clear mark"},
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["reviewed_answer"] == "A"
+
+        invalid = client.post(
+            f"/api/v1/omr-question-results/{multiple_result_id}/review",
+            headers=headers, json={"decision": "corrected", "answer": "Z"},
+        )
+        assert invalid.status_code == 422
+
+        corrected = client.post(
+            f"/api/v1/omr-question-results/{multiple_result_id}/review",
+            headers=headers, json={"decision": "corrected", "answer": "C",
+                                   "note": "human visual verification"},
+        )
+        assert corrected.status_code == 200, corrected.text
+        corrected_again = client.post(
+            f"/api/v1/omr-question-results/{multiple_result_id}/review",
+            headers=headers, json={"decision": "corrected", "answer": "B",
+                                   "note": "second reviewer correction"},
+        )
+        assert corrected_again.status_code == 200, corrected_again.text
+
+        marked_blank = client.post(
+            f"/api/v1/omr-question-results/{blank_result_id}/review",
+            headers=headers, json={"decision": "marked_blank", "note": "confirmed blank"},
+        )
+        assert marked_blank.status_code == 200, marked_blank.text
+        assert marked_blank.json()["reviewed_answer"] is None
+
+        final_queue = client.get(
+            f"/api/v1/exams/{exam_id}/omr-review-queue", headers=headers
+        )
+        assert final_queue.status_code == 200
+        assert final_queue.json()["count"] == 0
+
+        received = client.get(
+            f"/api/v1/exams/{exam_id}/received-answer-sheets", headers=headers
+        )
+        assert received.status_code == 200, received.text
+        assert received.json()["items"][0]["received_at"] is not None
+
+    with psycopg.connect(test_database_url) as connection:
+        run_status = connection.execute(
+            "SELECT processing_status FROM omr_processing_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()[0]
+        results = connection.execute(
+            """SELECT question_number, reviewed_answer, reviewed_by, reviewed_at, review_note
+               FROM omr_question_results WHERE run_id=%s ORDER BY question_number""",
+            (run_id,),
+        ).fetchall()
+        events = connection.execute(
+            """SELECT previous_answer, new_answer, decision, note
+               FROM omr_review_events WHERE question_result_id=%s ORDER BY id""",
+            (multiple_result_id,),
+        ).fetchall()
+        grades = connection.execute(
+            "SELECT COUNT(*) FROM exam_results WHERE exam_id=%s", (exam_id,)
+        ).fetchone()[0]
+
+    assert run_status == "completed"
+    assert results[0][1] == "A" and results[0][2] == user_id and results[0][3] is not None
+    assert results[1][1] == "B" and results[1][2] == user_id and results[1][3] is not None
+    assert results[1][4] == "second reviewer correction"
+    assert results[2][1] == "" and results[2][2] == user_id and results[2][3] is not None
+    assert events == [
+        (None, "C", "corrected", "human visual verification"),
+        ("C", "B", "corrected", "second reviewer correction"),
+    ]
+    assert grades == 0
