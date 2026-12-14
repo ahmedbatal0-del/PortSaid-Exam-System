@@ -18,7 +18,10 @@ from typing import Any
 import cv2
 import numpy as np
 
-from registration import register_scan
+try:
+    from .registration import register_scan
+except ImportError:  # Support direct script execution and unittest discovery.
+    from registration import register_scan
 
 
 def classify_scores(scores: dict[str, float], mark_ratio_min: float = 0.18,
