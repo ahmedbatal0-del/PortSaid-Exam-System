@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate OMR predictions against a reference answer key.
+"""Compare read student answers with the exam key; this does not measure mark-reading accuracy.
 
 Expected answer-key CSV columns:
   sheet_id,question_no,correct_answer
@@ -38,7 +38,7 @@ def required(row: dict[str, str], key: str, source: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Evaluate OMR predictions.")
+    parser = argparse.ArgumentParser(description="Score OMR-read student answers against the exam key (not OMR mark-reading accuracy).")
     parser.add_argument("--key", required=True, type=Path, help="Reference answer-key CSV")
     parser.add_argument("--predictions", required=True, type=Path, help="OMR predictions CSV")
     parser.add_argument("--out", type=Path, default=Path("omr_evaluation"))
