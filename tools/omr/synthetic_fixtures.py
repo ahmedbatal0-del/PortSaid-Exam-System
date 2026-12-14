@@ -17,10 +17,8 @@ import numpy as np
 
 try:
     from .engine import analyze_image
-    from .validate import main as validate_main
-except ImportError:
+    except ImportError:
     from engine import analyze_image
-    from validate import main as validate_main
 
 
 WIDTH, HEIGHT = 800, 900
@@ -126,10 +124,9 @@ def run(output: Path) -> dict:
     prediction_path = output / "predictions.csv"
     write_csv(prediction_path, [
         "sheet_id", "question_no", "predicted_answer", "status",
-        "confidence", "marked_options"
+        "confidence", "marked_options", "review_reason"
     ], predictions)
     report_path = output / "summary.json"
-    details_path = output / "question_level_validation.csv"
     # Call the same validation CLI through its public interface.
     import subprocess
     completed = subprocess.run([
