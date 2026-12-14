@@ -1,10 +1,26 @@
-import uuid
+import os
 
 import psycopg
+import pytest
+from psycopg.conninfo import conninfo_to_dict
+
+from backend.app.migrations import run_migrations
 
 
-def test_omr_review_schema_is_installed_and_separate_from_final_grades(test_database_url):
-    with psycopg.connect(test_database_url) as connection:
+@pytest.fixture(scope="module")
+def omr_test_database_url():
+    database_url = os.environ.get("TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("Set TEST_DATABASE_URL to run PostgreSQL integration tests")
+    database_name = conninfo_to_dict(database_url).get("dbname", "")
+    if not database_name.endswith("_test"):
+        pytest.fail("TEST_DATABASE_URL must point to a database ending in _test")
+    run_migrations(database_url)
+    return database_url
+
+
+def test_omr_review_schema_is_installed_and_separate_from_final_grades(omr_test_database_url):
+    with psycopg.connect(omr_test_database_url) as connection:
         tables = {
             row[0]
             for row in connection.execute(
@@ -46,7 +62,6 @@ def test_omr_review_schema_is_installed_and_separate_from_final_grades(test_data
         }
         assert "idx_omr_one_running_per_sheet" in indexes
 
-        # The OMR schema must not add a trigger or implicit write path to final grades.
         triggers = connection.execute(
             """SELECT COUNT(*) FROM information_schema.triggers
                WHERE event_object_table IN
@@ -56,9 +71,8 @@ def test_omr_review_schema_is_installed_and_separate_from_final_grades(test_data
         assert triggers == 0
 
 
-def test_omr_question_result_rejects_out_of_range_confidence(test_database_url):
-    # Exercise the numeric CHECK without needing a real student or exam record.
-    with psycopg.connect(test_database_url) as connection:
+def test_omr_confidence_check_is_present(omr_test_database_url):
+    with psycopg.connect(omr_test_database_url) as connection:
         constraints = connection.execute(
             """SELECT COUNT(*) FROM information_schema.check_constraints
                WHERE constraint_schema = 'public'
