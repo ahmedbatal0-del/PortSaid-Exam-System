@@ -211,8 +211,9 @@ internal static class WiaAdfBatchAcquisition
         {
             propertyObject = properties.Item(propertyId);
             dynamic property = propertyObject;
-            var rawValue = property.Value;
-            if (!TryReadGuid(rawValue, out var currentValue))
+            object? rawValue = property.Value;
+            Guid currentValue;
+            if (!TryReadGuid(rawValue, out currentValue))
                 throw new InvalidOperationException(
                     $"تعذر قراءة قيمة GUID لخاصية WIA رقم {propertyId}.");
 
