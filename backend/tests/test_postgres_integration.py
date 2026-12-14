@@ -1149,9 +1149,10 @@ def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
 
 
 
-def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_url, monkeypatch):
+def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_url, monkeypatch, tmp_path):
     monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
     monkeypatch.setattr("backend.app.routes.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.answer_sheet_storage_dir", tmp_path)
     faculty_code = f"SCAN-{uuid.uuid4().hex[:10]}"
     username = f"scanner-admin-{uuid.uuid4().hex}"
     password = "synthetic-scanner-session-password"
