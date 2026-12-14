@@ -52,3 +52,12 @@
 .quality-caveat{margin:12px 0 0;padding:10px 12px;border-right:3px solid #c58b38;background:#fff8ed;color:#75521c;font-size:12px;line-height:1.8}
 @media(max-width:900px){.omr-quality-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.omr-quality-grid{gap:7px}.quality-metric{padding:9px}.quality-metric strong{font-size:20px}}
+
+
+/* Unified scanner comparison report viewer. */
+.scanner-report-import{display:flex;align-items:end;gap:14px;flex-wrap:wrap;padding:16px;background:#f8fafc;border:1px solid #e7edf2;border-radius:12px;margin:14px 0}
+.scanner-report-import .field{min-width:min(100%,340px);flex:1}
+.scanner-report-meta{display:flex;gap:10px 22px;flex-wrap:wrap;padding:12px 2px;color:#5f7182;font-size:12px}
+.scanner-coverage{margin:8px 0 18px}
+.scanner-report-note{margin-top:12px;padding:12px;border-radius:9px;background:#f5f8fa;color:#536a7d;font-size:12px;line-height:1.8}
+@media(max-width:520px){.scanner-report-import{align-items:stretch}.scanner-report-import .field{min-width:100%}.scanner-report-meta{display:grid;gap:8px}}
