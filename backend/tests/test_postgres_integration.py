@@ -2,6 +2,7 @@ import base64
 import io
 import os
 import uuid
+from pathlib import Path
 from decimal import Decimal
 
 import psycopg
