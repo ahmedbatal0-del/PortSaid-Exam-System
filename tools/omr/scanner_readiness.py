@@ -96,12 +96,15 @@ def not_assessed_report(reason: str) -> dict:
 def evaluate_readiness(benchmark: dict, policy: dict | None) -> dict:
     if policy is None:
         return not_assessed_report("No university-approved criteria file was supplied.")
-    validate_policy(policy)
+    try:
+        validate_policy(policy)
+    except ValueError as exc:
+        return not_assessed_report(str(exc))
     scopes = benchmark.get("template_scopes", [])
     expected = [{"template_id": policy["template_id"],
                  "template_version": str(policy["template_version"])}]
     if scopes != expected:
-        raise ValueError(
+        return not_assessed_report(
             "Benchmark template scope does not exactly match approved criteria; "
             f"expected={expected}, found={scopes}"
         )
