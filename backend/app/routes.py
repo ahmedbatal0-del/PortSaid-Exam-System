@@ -1147,8 +1147,8 @@ async def receive_answer_sheet(
             cur.execute(
                 """UPDATE answer_sheets
                    SET image_storage_key = %s, image_sha256 = %s,
-                       identity_verified_at = NOW(), identity_token_hash = NULL,
-                       status = 'received'
+                       identity_verified_at = NOW(), received_at = NOW(),
+                       identity_token_hash = NULL, status = 'received'
                    WHERE id = %s AND status = 'issued'
                    RETURNING id""",
                 (storage_key, image_digest, sheet_id_text),
@@ -1477,7 +1477,8 @@ def review_omr_question(
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """SELECT qr.id, qr.run_id, qr.question_number, qr.predicted_answer,
-                          qr.result_status, r.answer_sheet_id, s.exam_id, e.faculty_id,
+                          qr.reviewed_answer, qr.reviewed_at, qr.result_status,
+                          r.answer_sheet_id, s.exam_id, e.faculty_id,
                           t.layout
                    FROM omr_question_results qr
                    JOIN omr_processing_runs r ON r.id=qr.run_id
@@ -1507,7 +1508,7 @@ def review_omr_question(
                 answer = row["predicted_answer"]
             else:
                 answer = ""
-            previous = row["predicted_answer"]
+            previous = row["reviewed_answer"] if row["reviewed_at"] is not None else row["predicted_answer"]
             cur.execute(
                 """UPDATE omr_question_results
                    SET reviewed_answer=%s, reviewed_by=%s, reviewed_at=NOW(), review_note=%s
