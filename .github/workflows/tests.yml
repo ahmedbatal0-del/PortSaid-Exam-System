@@ -51,6 +51,10 @@ jobs:
             --image reports/omr/synthetic-mixed/synthetic_mixed_cases.png \
             --layout reports/omr/synthetic-mixed/synthetic_layout.json \
             --out reports/omr/synthetic-mixed/local_contrast_diagnostics.csv
+      - name: Generate local contrast stress matrix
+        run: |
+          python -m tools.omr.local_contrast_stress \
+            --out reports/omr/synthetic-mixed/local-contrast-stress
       - name: Upload synthetic OMR validation and diagnostics
         uses: actions/upload-artifact@v4
         with:
