@@ -41,7 +41,7 @@ python tools/omr/engine.py --image path/to/scan.png --layout path/to/layout.json
 ## التشغيل
 ```bash
 python tools/omr/engine.py --image path/to/aligned_scan.png --layout path/to/layout.json --sheet-id SYN-001 --out reports/omr/predictions.csv
-python tools/omr/evaluate.py --key test-data/omr/answer_key.csv --predictions reports/omr/predictions.csv --out reports/omr/evaluation
+python tools/omr/validate.py --reference path/to/reference_marks.csv --predictions reports/omr/predictions.csv --out reports/omr/validation
 ```
 
 اختبارات منطق التصنيف:
