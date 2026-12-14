@@ -141,6 +141,24 @@ def run(output: Path) -> dict:
     summary["image"] = image_path.name
     summary["layout"] = layout_path.name
     summary["predictions"] = prediction_path.name
+    with prediction_path.open("r", encoding="utf-8-sig", newline="") as stream:
+        prediction_rows = list(csv.DictReader(stream))
+    expected_by_question = {str(case[0]): case for case in CASES}
+    summary["question_results"] = [
+        {
+            "question_no": row["question_no"],
+            "scenario": expected_by_question[row["question_no"]][4],
+            "reference_status": expected_by_question[row["question_no"]][1],
+            "reference_answer": expected_by_question[row["question_no"]][2],
+            "reference_marked_options": expected_by_question[row["question_no"]][3],
+            "predicted_status": row["status"],
+            "predicted_answer": row["predicted_answer"],
+            "predicted_marked_options": row["marked_options"],
+            "confidence_heuristic": row["confidence"],
+            "review_reason": row["review_reason"],
+        }
+        for row in prediction_rows
+    ]
     summary["fixture_cases"] = [
         {"question_no": q[0], "reference_status": q[1], "reference_answer": q[2],
          "reference_marked_options": q[3], "scenario": q[4]}
