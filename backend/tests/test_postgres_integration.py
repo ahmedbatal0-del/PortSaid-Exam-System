@@ -1075,6 +1075,22 @@ def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
         assert marked_blank.status_code == 200, marked_blank.text
         assert marked_blank.json()["reviewed_answer"] is None
 
+        metrics_response = client.get(
+            f"/api/v1/exams/{exam_id}/omr-quality-summary", headers=headers
+        )
+        assert metrics_response.status_code == 200, metrics_response.text
+        metrics = metrics_response.json()["metrics"]
+        assert metrics["total_questions"] == 3
+        assert metrics["machine_answer_count"] == 1
+        assert metrics["pending_review_count"] == 0
+        assert metrics["reviewed_count"] == 2
+        assert metrics["corrected_count"] == 1
+        assert metrics["marked_blank_count"] == 1
+        assert metrics["changed_count"] == 2
+        assert metrics["unchanged_count"] == 0
+        assert metrics["reviewed_agreement_rate"] == 0.0
+        assert "ليست قياسًا معتمدًا" in metrics["interpretation_note"]
+
         final_queue = client.get(
             f"/api/v1/exams/{exam_id}/omr-review-queue", headers=headers
         )
