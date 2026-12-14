@@ -1067,6 +1067,16 @@ async def receive_answer_sheet(
         )
     ),
 ):
+    # Authorize access to the exam before reading or parsing the uploaded QR.
+    # This prevents cross-faculty callers from probing ticket validity via 422/409
+    # responses and avoids spending image-processing resources on unauthorized uploads.
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT faculty_id FROM exams WHERE id = %s", (exam_id,))
+        exam_scope = cur.fetchone()
+        if not exam_scope:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam_scope["faculty_id"])
+
     try:
         content = await file.read(MAX_ANSWER_SHEET_BYTES + 1)
     finally:
