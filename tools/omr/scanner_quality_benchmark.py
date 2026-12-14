@@ -184,10 +184,11 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
         "manifest_sheet_count": len(manifest_rows),
         "metrics_sheet_count": len(metrics_rows),
         "sheets_without_metrics": sorted(set(manifest) - set(metric_by_sheet)),
-        "overall": summarize(
+        "overall_descriptive_only": summarize(
             list(metric_by_sheet.values()),
             [q for q in question_rows if q["sheet_id"] in metric_by_sheet],
         ),
+        "by_split": {},
         "by_scanner": {},
         "by_scanner_and_split": {},
         "by_scanner_and_conditions": {},
@@ -201,6 +202,14 @@ def build_benchmark(manifest_path: Path, metrics_path: Path,
             "No production approval, automatic grading permission, or pass/fail scanner decision is produced.",
         ],
     }
+    for split in ("CALIBRATION", "TEST"):
+        items = [r for r in metric_by_sheet.values()
+                 if manifest[r["sheet_id"]]["split"] == split]
+        if items:
+            sheet_ids = {r["sheet_id"] for r in items}
+            related_questions = [q for q in question_rows if q["sheet_id"] in sheet_ids]
+            report["by_split"][split] = summarize(items, related_questions)
+
     for (code, model), items in sorted(by_scanner.items()):
         sheet_ids = {r["sheet_id"] for r in items}
         related_questions = [q for q in question_rows if q["sheet_id"] in sheet_ids]
