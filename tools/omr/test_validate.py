@@ -74,7 +74,7 @@ class ValidationCliTests(unittest.TestCase):
 
     def test_review_reference_not_in_exact_match_denominator(self):
         refs = [{"sheet_id":"S1","question_no":"1","reference_status":"REVIEW",
-                 "reference_answer":"","reference_marked_options":"","dataset_type":"SYNTHETIC"}]
+                 "reference_answer":"","reference_marked_options":"","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC"}]
         preds = [{"sheet_id":"S1","question_no":"1","predicted_answer":"","status":"REVIEW",
                   "confidence":"0.1","marked_options":""}]
         result, summary = self.run_cli(refs, preds)
