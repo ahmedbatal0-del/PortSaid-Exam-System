@@ -24,8 +24,9 @@ internal static class WiaAdfBatchAcquisition
     /// Returns null when the operator cancels device selection. Otherwise returns exactly
     /// expectedPages PNG files, or throws and removes all partial output.
     /// </summary>
-    public static IReadOnlyList<string>? Acquire(string destinationDirectory, int expectedPages)
+    public static IReadOnlyList<string>? Acquire(string destinationDirectory, int expectedPages, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (expectedPages is < 1 or > 500)
             throw new ArgumentOutOfRangeException(nameof(expectedPages), "عدد الصفحات يجب أن يكون من 1 إلى 500.");
 
@@ -119,8 +120,10 @@ internal static class WiaAdfBatchAcquisition
             if (transfer is null)
                 throw new InvalidOperationException("تعذر الحصول على IWiaTransfer من عنصر ADF.");
 
-            callback = new WiaTransferCallback(destinationDirectory, expectedPages);
+            callback = new WiaTransferCallback(destinationDirectory, expectedPages, transfer, cancellationToken);
             var transferHresult = transfer.Download(0, callback);
+            if (transferHresult == 1 || cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException("ألغى المشغل عملية مسح ADF.", cancellationToken);
             if (transferHresult != 0)
                 throw new COMException(
                     $"فشل نقل WIA متعدد الصفحات. HRESULT: 0x{unchecked((uint)transferHresult):X8}.",
@@ -256,6 +259,16 @@ internal static class WiaAdfBatchAcquisition
     {
         [PreserveSig]
         int Download(int flags, [MarshalAs(UnmanagedType.Interface)] IWiaTransferCallback callback);
+
+        [PreserveSig]
+        int Upload(int flags, [MarshalAs(UnmanagedType.Interface)] IStream source,
+            [MarshalAs(UnmanagedType.Interface)] IWiaTransferCallback callback);
+
+        [PreserveSig]
+        int Cancel();
+
+        [PreserveSig]
+        int EnumWIA_FORMAT_INFO(out IntPtr formatInfoEnumerator);
     }
 
     [ComVisible(true)]
@@ -292,18 +305,38 @@ internal static class WiaAdfBatchAcquisition
         private const int FileAttributeNormal = 0x00000080;
         private readonly string _destinationDirectory;
         private readonly int _expectedPages;
+        private readonly IWiaTransfer _transfer;
+        private readonly CancellationToken _cancellationToken;
+        private int _cancelIssued;
         private readonly List<IStream> _streams = [];
         private readonly List<string> _pageFiles = [];
-        public WiaTransferCallback(string destinationDirectory, int expectedPages)
+        public WiaTransferCallback(string destinationDirectory, int expectedPages,
+            IWiaTransfer transfer, CancellationToken cancellationToken)
         {
             _destinationDirectory = destinationDirectory;
             _expectedPages = expectedPages;
+            _transfer = transfer;
+            _cancellationToken = cancellationToken;
         }
 
         public IReadOnlyList<string> PageFiles => _pageFiles;
         public bool TransferCompleted { get; private set; }
         public int TransferCallback(int flags, ref WiaTransferParams parameters)
         {
+            if (_cancellationToken.IsCancellationRequested)
+            {
+                // Microsoft WIA DataCancel sample uses IWiaTransfer::Cancel from this callback.
+                // The callback runs in the transfer's COM call context, avoiding a cross-apartment
+                // Cancel call while Download is blocked on its STA thread.
+                if (Interlocked.Exchange(ref _cancelIssued, 1) == 0)
+                {
+                    var cancelResult = _transfer.Cancel();
+                    if (cancelResult != 0)
+                        return cancelResult;
+                }
+                return 0; // S_OK; the device transfer has been asked to cancel.
+            }
+
             if (parameters.Message == WiaTransferMsgEndOfTransfer)
                 TransferCompleted = true;
 
@@ -313,6 +346,8 @@ internal static class WiaAdfBatchAcquisition
         public int GetNextStream(int flags, string itemName, string fullItemName, out IStream? destination)
         {
             destination = null;
+            if (_cancellationToken.IsCancellationRequested)
+                return 1; // S_FALSE: request cancellation before opening another page stream.
             if (_pageFiles.Count >= _expectedPages)
                 return unchecked((int)0x8007000E); // E_OUTOFMEMORY: reject unexpected extra page.
 
