@@ -12,6 +12,11 @@ from datetime import date
 from pathlib import Path
 
 RATE_FIELDS = ("min_registration_success_rate", "max_review_or_nonanswer_rate")
+STRATA_FIELDS = {
+    "scanner_code", "scanner_model", "dpi", "color_mode", "file_format",
+    "compression", "pen_category", "mark_condition", "paper_condition",
+    "orientation_condition", "template_id", "template_version", "split",
+}
 
 
 def load_json(path: Path) -> dict:
@@ -41,7 +46,8 @@ def validate_policy(policy: dict) -> None:
         if not isinstance(item, dict):
             raise ValueError("Each scanner_criteria entry must be an object")
         for field in ("scanner_code", "scanner_model", "min_test_sheets",
-                      "min_scored_questions", "max_silent_misreads", *RATE_FIELDS):
+                      "min_scored_questions", "max_silent_misreads",
+                      "min_sheets_per_stratum", "required_strata", *RATE_FIELDS):
             if field not in item:
                 raise ValueError(f"Scanner criteria missing required field: {field}")
         key = (str(item["scanner_code"]), str(item["scanner_model"]))
@@ -54,6 +60,20 @@ def validate_policy(policy: dict) -> None:
                 raise ValueError(f"{field} must be an integer")
             if value < (0 if field == "max_silent_misreads" else 1):
                 raise ValueError(f"{field} is outside its valid range")
+        if (isinstance(item["min_sheets_per_stratum"], bool)
+                or not isinstance(item["min_sheets_per_stratum"], int)
+                or item["min_sheets_per_stratum"] < 1):
+            raise ValueError("min_sheets_per_stratum must be a positive integer")
+        strata = item["required_strata"]
+        if not isinstance(strata, dict):
+            raise ValueError("required_strata must be an object mapping dimensions to required values")
+        for dimension, values in strata.items():
+            if dimension not in STRATA_FIELDS:
+                raise ValueError(f"Unsupported required stratum dimension: {dimension}")
+            if not isinstance(values, list) or not values or any(
+                not isinstance(value, str) or not value.strip() for value in values
+            ):
+                raise ValueError(f"required_strata[{dimension}] must be a non-empty list of strings")
         for field in RATE_FIELDS:
             value = item[field]
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
@@ -129,6 +149,20 @@ def evaluate_readiness(benchmark: dict, policy: dict | None) -> dict:
                 checks.append({"criterion": name, "observed": actual,
                                "required": required,
                                "passed": bool(compare(actual, required))})
+            manifest_strata = benchmark.get(
+                "manifest_strata_by_scanner_and_split", {}
+            ).get(key, {})
+            for dimension, required_values in criteria["required_strata"].items():
+                observed_values = manifest_strata.get(dimension, {})
+                for required_value in required_values:
+                    actual_count = observed_values.get(required_value, 0)
+                    minimum = criteria["min_sheets_per_stratum"]
+                    checks.append({
+                        "criterion": f"stratum:{dimension}:{required_value}",
+                        "observed": actual_count,
+                        "required": minimum,
+                        "passed": actual_count >= minimum,
+                    })
         evidence_checks = {
             "all_manifest_sheets_have_metrics", "test_sheet_count",
             "scored_question_count", "registration_attempt_count",
@@ -143,6 +177,8 @@ def evaluate_readiness(benchmark: dict, policy: dict | None) -> dict:
                 or (c["criterion"] == "scored_question_count" and c["observed"] < c["required"])
                 or (c["criterion"] == "registration_attempt_count"
                     and c["observed"] < criteria["min_test_sheets"])
+                or (c["criterion"].startswith("stratum:")
+                    and c["observed"] < c["required"])
             ) for c in checks
         )
         status = ("INSUFFICIENT_EVIDENCE" if insufficient else
