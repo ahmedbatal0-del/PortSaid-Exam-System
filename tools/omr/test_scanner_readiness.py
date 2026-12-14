@@ -75,7 +75,8 @@ class ScannerReadinessTests(unittest.TestCase):
         self.benchmark["by_scanner_and_split"] = {}
         result = evaluate_readiness(self.benchmark, self.policy)
         self.assertEqual(result["scanner_results"][0]["status"],
-                         "DOES_NOT_MEET_PREAPPROVED_CRITERIA")
+                         "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(result["overall_status"], "INSUFFICIENT_EVIDENCE")
 
     def test_missing_metrics_for_manifest_sheet_fails_closed(self):
         metrics = self.benchmark["by_scanner_and_split"]["SCN-01 | Scanner-X | TEST"]
