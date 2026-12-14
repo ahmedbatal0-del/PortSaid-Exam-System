@@ -39,7 +39,19 @@ jobs:
       - run: python -m unittest discover -s tools/omr -p "test_*.py"
       - name: Generate synthetic OMR validation report
         run: python tools/omr/synthetic_fixtures.py --out reports/omr/synthetic-mixed
-      - name: Upload synthetic OMR validation report
+      - name: Generate threshold diagnostics
+        run: |
+          python -m tools.omr.threshold_diagnostics \
+            --image reports/omr/synthetic-mixed/synthetic_mixed_cases.png \
+            --layout reports/omr/synthetic-mixed/synthetic_layout.json \
+            --out reports/omr/synthetic-mixed/threshold_diagnostics.csv
+      - name: Generate local contrast diagnostics
+        run: |
+          python -m tools.omr.local_contrast_diagnostics \
+            --image reports/omr/synthetic-mixed/synthetic_mixed_cases.png \
+            --layout reports/omr/synthetic-mixed/synthetic_layout.json \
+            --out reports/omr/synthetic-mixed/local_contrast_diagnostics.csv
+      - name: Upload synthetic OMR validation and diagnostics
         uses: actions/upload-artifact@v4
         with:
           name: omr-synthetic-validation
