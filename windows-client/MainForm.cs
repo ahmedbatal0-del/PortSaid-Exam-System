@@ -487,7 +487,7 @@ public sealed class MainForm : Form
             }
 
             AddLog($"اكتمل المسح المحلي: {pages.Count} صفحة. لم يبدأ الرفع قبل اكتمال العدد المحدد.");
-            await UploadPathsAsync(pages.ToArray(), manageBusy: false, confirm: false);
+            await UploadPathsAsync(pages.ToArray(), manageBusy: false, confirm: false, stopOnFirstFailure: true);
         }
         catch (Exception ex)
         {
@@ -509,7 +509,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task UploadPathsAsync(string[] paths, bool manageBusy, bool confirm)
+    private async Task UploadPathsAsync(string[] paths, bool manageBusy, bool confirm, bool stopOnFirstFailure = false)
     {
         if (_examBox.SelectedItem is not ExamOption exam || _sessionBox.SelectedItem is not SessionOption session) return;
         if (paths.Length == 0) return;
@@ -557,10 +557,16 @@ public sealed class MainForm : Form
                 {
                     rejected++;
                     AddLog($"[{index + 1}/{prepared.Count}] رُفضت {Path.GetFileName(path)}: {ex.Message}");
+                    if (stopOnFirstFailure)
+                    {
+                        AddLog("توقّف رفع دفعة ADF عند أول فشل؛ لن تُرسل الصفحات اللاحقة لتقليل احتمال اختلال تسلسل الأوراق.");
+                        break;
+                    }
                 }
             }
             await LoadSessionsAsync();
-            var summary = $"انتهت الدفعة. مقبول: {accepted}، مرفوض/فاشل: {rejected}.";
+            var unattempted = prepared.Count - accepted - rejected;
+            var summary = $"انتهت الدفعة. مقبول: {accepted}، مرفوض/فاشل: {rejected}، لم يُرسل: {unattempted}.";
             _status.Text = summary;
             AddLog(summary);
             MessageBox.Show(summary, "ملخص الاستقبال", MessageBoxButtons.OK, MessageBoxIcon.Information);
