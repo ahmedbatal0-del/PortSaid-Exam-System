@@ -23,7 +23,7 @@ class ValidationCliTests(unittest.TestCase):
         pred = root / "predictions.csv"
         out = root / "out"
         self.write_csv(ref, ["sheet_id", "question_no", "reference_status",
-                             "reference_answer", "reference_marked_options",
+                             "reference_answer", "reference_marked_options", "option_labels",
                              "dataset_type", "split"], reference_rows)
         self.write_csv(pred, ["sheet_id", "question_no", "predicted_answer",
                               "status", "confidence", "marked_options"], prediction_rows)
