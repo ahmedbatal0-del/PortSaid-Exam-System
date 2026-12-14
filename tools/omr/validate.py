@@ -2,7 +2,7 @@
 """Validate OMR reads against independently adjudicated marks (not the exam key).
 
 Reference CSV columns:
- sheet_id,question_no,reference_status,reference_answer,reference_marked_options,dataset_type
+ sheet_id,question_no,reference_status,reference_answer,reference_marked_options,option_labels,dataset_type
 Predictions CSV columns:
  sheet_id,question_no,predicted_answer,status,confidence,marked_options
 reference_marked_options and marked_options are semicolon-separated option labels.
@@ -70,6 +70,9 @@ def main() -> int:
         row["dataset_type"] = dataset
         row["reference_answer"] = row.get("reference_answer", "").strip().upper()
         row["reference_marked_options"] = ";".join(sorted(options(row.get("reference_marked_options", ""))))
+        row["option_labels"] = ";".join(sorted(options(required(row, "option_labels", "reference"))))
+        if not row["option_labels"] or not options(row["reference_marked_options"]).issubset(options(row["option_labels"])):
+            raise ValueError(f"Invalid option_labels/reference_marked_options for {key}")
         if status == "ANSWER" and not row["reference_answer"]:
             raise ValueError(f"ANSWER reference requires reference_answer for {key}")
         if status != "ANSWER" and row["reference_answer"]:
@@ -128,7 +131,7 @@ def main() -> int:
                 ref_marks = options(ref.get("reference_marked_options", ""))
                 pred_marks = options(pred.get("marked_options", "")) if pred else set()
                 # The option universe is the union of observed reference and predicted labels.
-                universe = ref_marks | pred_marks
+                universe = options(ref["option_labels"])
                 for option in universe:
                     truth, guess = option in ref_marks, option in pred_marks
                     option_counts["tp"] += int(truth and guess)
@@ -138,7 +141,7 @@ def main() -> int:
             detail_rows.append({
                 "dataset_type": dataset, "sheet_id": key[0], "question_no": key[1],
                 "reference_status": refstatus, "reference_answer": ref["reference_answer"],
-                "reference_marked_options": ref["reference_marked_options"],
+                "reference_marked_options": ref["reference_marked_options"],\n                "option_labels": ref["option_labels"],
                 "predicted_status": pstatus, "predicted_answer": panswer,
                 "predicted_marked_options": pred.get("marked_options", "") if pred else "",
                 "exact_match": str(matched).lower() if is_determinate else "not_scored",
@@ -163,7 +166,7 @@ def main() -> int:
 
     args.out.mkdir(parents=True, exist_ok=True)
     fields = ["dataset_type", "sheet_id", "question_no", "reference_status",
-              "reference_answer", "reference_marked_options", "predicted_status",
+              "reference_answer", "reference_marked_options", "option_labels", "predicted_status",
               "predicted_answer", "predicted_marked_options", "exact_match",
               "confidence_heuristic"]
     with (args.out / "question_level_validation.csv").open("w", encoding="utf-8-sig", newline="") as stream:
@@ -178,8 +181,8 @@ def main() -> int:
         "unmatched_prediction_rows": len(unknown),
         "confidence_interpretation": "Heuristic engine scores only; no calibration metrics are reported.",
         "limitations": [
-            "Option-level metrics require marked_options from both the independent reference and engine output.",
-            "The option universe is inferred from labels observed in reference/prediction rows; include all options in reference_marked_options schema if complete TN accounting is required.",
+            "Option-level metrics require the complete option_labels list plus marked_options from both the independent reference and engine output.",
+            "The reference option_labels field must list every available option for each question; this defines true negatives and specificity.",
             "Do not combine SYNTHETIC and FIELD results or treat synthetic tests as field validation.",
             "This report does not assess whether the student's selected answer is academically correct."
         ]
