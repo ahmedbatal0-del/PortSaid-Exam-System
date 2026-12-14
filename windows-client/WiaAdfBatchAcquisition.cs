@@ -134,6 +134,7 @@ internal static class WiaAdfBatchAcquisition
             // Download has returned. Release our stream references before reopening
             // the completed BMP files for conversion.
             callback.CloseStreams();
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (!callback.TransferCompleted)
                 throw new InvalidOperationException("انتهى استدعاء WIA دون إشعار نهاية النقل.");
@@ -145,6 +146,7 @@ internal static class WiaAdfBatchAcquisition
 
             for (var index = 0; index < temporaryBmpFiles.Count; index++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var bmpPath = temporaryBmpFiles[index];
                 var pngPath = Path.Combine(destinationDirectory, $"page-{index + 1:D4}.png");
                 WiaBmpFileValidation.EnsureBmpFile(bmpPath, index + 1);
@@ -158,6 +160,7 @@ internal static class WiaAdfBatchAcquisition
                 createdPngFiles.Add(pngPath);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (createdPngFiles.Count != expectedPages)
                 throw new InvalidOperationException("عدد صور PNG الناتجة لا يطابق العدد المطلوب.");
 
