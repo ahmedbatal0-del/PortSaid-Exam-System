@@ -68,7 +68,13 @@ class CalibrationGridTests(unittest.TestCase):
                 (130, 190), (0.12, 0.24), (0.04, 0.08),
             )
             self.assertEqual(summary["calibration_sheet_count"], 1)
-            self.assertEqual(summary["candidate_count"], 8)
+            self.assertEqual(summary["candidate_count"], 16)
+            self.assertEqual(summary["candidate_grid"]["preprocessing"], ["raw", "clahe"])
+            with (out / "calibration_candidate_grid.csv").open(
+                "r", encoding="utf-8-sig", newline=""
+            ) as stream:
+                candidate_rows = list(csv.DictReader(stream))
+            self.assertEqual({row["preprocessing"] for row in candidate_rows}, {"raw", "clahe"})
             self.assertFalse(summary["test_split_read_or_scored"])
             self.assertFalse(summary["production_thresholds_changed"])
             self.assertFalse(summary["automatic_candidate_selection"])
