@@ -47,6 +47,7 @@ function App() {
   const [omrExam, setOmrExam] = useState('');
   const [receivedSheets, setReceivedSheets] = useState([]);
   const [reviewQueue, setReviewQueue] = useState([]);
+  const [omrMetrics, setOmrMetrics] = useState(null);
   const [selectedScan, setSelectedScan] = useState('');
   const [selectedReviewItem, setSelectedReviewItem] = useState(null);
   const [scanPreviewUrl, setScanPreviewUrl] = useState('');
@@ -268,16 +269,18 @@ function App() {
 
   async function loadOmrWorkspace(examId) {
     setOmrExam(examId);
-    setReceivedSheets([]); setReviewQueue([]); setSelectedScan(''); setSelectedReviewItem(null); setScanPreviewUrl('');
+    setReceivedSheets([]); setReviewQueue([]); setOmrMetrics(null); setSelectedScan(''); setSelectedReviewItem(null); setScanPreviewUrl('');
     if (!examId) return;
     setOmrBusy(true);
     try {
-      const [sheets, queue] = await Promise.all([
+      const [sheets, queue, quality] = await Promise.all([
         request(`/api/v1/exams/${examId}/received-answer-sheets`),
-        request(`/api/v1/exams/${examId}/omr-review-queue`)
+        request(`/api/v1/exams/${examId}/omr-review-queue`),
+        request(`/api/v1/exams/${examId}/omr-quality-summary`)
       ]);
       setReceivedSheets(sheets.items || []);
       setReviewQueue(queue.items || []);
+      setOmrMetrics(quality.metrics || null);
     } catch (e) { setNotice(e.message); }
     finally { setOmrBusy(false); }
   }
@@ -368,6 +371,24 @@ function App() {
             <div className="field"><span>الأوراق المستلمة</span><strong>{receivedSheets.length}</strong></div>
             <div className="field"><span>بانتظار المراجعة</span><strong>{pendingReviewQueue.length}</strong></div><div className="field"><span>تمت مراجعتها</span><strong>{reviewedHistory.length}</strong></div>
           </div>
+          {omrMetrics && <section className="omr-quality-panel">
+            <div className="panel-head"><div><h3>مؤشرات جودة سير التصحيح</h3><p>ملخص أحدث تشغيل لكل ورقة مستلمة، مع فصل القراءة الآلية عن قرارات المراجعين.</p></div><span className="tag">مؤشرات وصفية</span></div>
+            <div className="omr-quality-grid">
+              <div className="quality-metric"><small>إجمالي الأسئلة المعالجة</small><strong>{omrMetrics.total_questions}</strong></div>
+              <div className="quality-metric"><small>قراءة آلية واضحة</small><strong>{omrMetrics.machine_answer_count}</strong></div>
+              <div className="quality-metric"><small>بانتظار المراجعة</small><strong>{omrMetrics.pending_review_count}</strong></div>
+              <div className="quality-metric"><small>تمت مراجعتها</small><strong>{omrMetrics.reviewed_count}</strong></div>
+              <div className="quality-metric"><small>تصحيح يدوي</small><strong>{omrMetrics.corrected_count}</strong></div>
+              <div className="quality-metric"><small>تأكيد إجابة فارغة</small><strong>{omrMetrics.marked_blank_count}</strong></div>
+              <div className="quality-metric"><small>تغيرت عن قراءة المحرك</small><strong>{omrMetrics.changed_count}</strong></div>
+              <div className="quality-metric"><small>لم تتغير بعد المراجعة</small><strong>{omrMetrics.unchanged_count}</strong></div>
+              <div className="quality-metric"><small>فارغ آليًا</small><strong>{omrMetrics.blank_count}</strong></div>
+              <div className="quality-metric"><small>اختيارات متعددة آليًا</small><strong>{omrMetrics.multiple_count}</strong></div>
+              <div className="quality-metric"><small>مراجعة إضافية آلية</small><strong>{omrMetrics.review_count}</strong></div>
+              <div className="quality-metric"><small>اتفاق القراءة بعد المراجعة</small><strong>{omrMetrics.reviewed_agreement_rate===null?'—':(Number(omrMetrics.reviewed_agreement_rate)*100).toFixed(1)+'%'}</strong></div>
+            </div>
+            <p className="quality-caveat">{omrMetrics.interpretation_note} متوسط الثقة المعروض من المحرك: {omrMetrics.mean_engine_confidence===null?'غير متاح':Number(omrMetrics.mean_engine_confidence).toFixed(3)}، وهو غير معاير ميدانيًا.</p>
+          </section>}
           {omrBusy && <div className="notice">جارٍ تنفيذ الطلب...</div>}
           <h3 className="subheading">الأوراق المتاحة للتشغيل</h3>
           <DataTable headers={['الطالب','الرقم الجامعي','آخر تشغيل','الإجراء']} rows={receivedSheets.map(sheet=>[
