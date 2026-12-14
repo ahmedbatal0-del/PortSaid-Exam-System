@@ -37,9 +37,9 @@ class ValidationCliTests(unittest.TestCase):
     def test_independent_human_reference_and_separate_dataset_groups(self):
         refs = [
             {"sheet_id":"S1","question_no":"1","reference_status":"ANSWER",
-             "reference_answer":"A","reference_marked_options":"A","dataset_type":"SYNTHETIC","split":"TEST"},
+             "reference_answer":"A","reference_marked_options":"A","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC","split":"TEST"},
             {"sheet_id":"F1","question_no":"1","reference_status":"BLANK",
-             "reference_answer":"","reference_marked_options":"","dataset_type":"FIELD","split":"TEST"},
+             "reference_answer":"","reference_marked_options":"","option_labels":"A;B;C;D","dataset_type":"FIELD","split":"TEST"},
         ]
         preds = [
             {"sheet_id":"S1","question_no":"1","predicted_answer":"A","status":"ANSWER",
@@ -55,7 +55,7 @@ class ValidationCliTests(unittest.TestCase):
 
     def test_missing_prediction_is_counted_not_silently_dropped(self):
         refs = [{"sheet_id":"S1","question_no":"1","reference_status":"ANSWER",
-                 "reference_answer":"B","reference_marked_options":"B","dataset_type":"SYNTHETIC"}]
+                 "reference_answer":"B","reference_marked_options":"B","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC"}]
         result, summary = self.run_cli(refs, [])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(summary["datasets"]["SYNTHETIC"]["missing_predictions"], 1)
@@ -64,9 +64,9 @@ class ValidationCliTests(unittest.TestCase):
     def test_sheet_cannot_leak_across_splits(self):
         refs = [
             {"sheet_id":"S1","question_no":"1","reference_status":"ANSWER","reference_answer":"A",
-             "reference_marked_options":"A","dataset_type":"SYNTHETIC","split":"CALIBRATION"},
+             "reference_marked_options":"A","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC","split":"CALIBRATION"},
             {"sheet_id":"S1","question_no":"2","reference_status":"ANSWER","reference_answer":"B",
-             "reference_marked_options":"B","dataset_type":"SYNTHETIC","split":"TEST"},
+             "reference_marked_options":"B","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC","split":"TEST"},
         ]
         result, _ = self.run_cli(refs, [])
         self.assertEqual(result.returncode, 1)
