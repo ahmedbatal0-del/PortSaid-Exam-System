@@ -981,6 +981,9 @@ def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
         ).fetchone()[0]
 
     def fake_analyze_image(*args, **kwargs):
+        registered_out = kwargs.get("registered_out")
+        if registered_out is not None:
+            Path(registered_out).write_bytes(b"synthetic registered preview")
         return [
             {"question_no": 1, "predicted_answer": "A", "confidence": 0.99,
              "status": "ANSWER", "review_reason": None},
@@ -999,6 +1002,13 @@ def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
         )
         assert login.status_code == 200, login.text
         headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        registered_preview = client.get(
+            f"/api/v1/answer-sheets/{sheet_id}/registered-scan", headers=headers
+        )
+        assert registered_preview.status_code == 200, registered_preview.text
+        assert registered_preview.headers["content-type"].startswith("image/png")
+        assert registered_preview.content == b"synthetic registered preview"
 
         run_response = client.post(
             f"/api/v1/answer-sheets/{sheet_id}/omr-runs", headers=headers
