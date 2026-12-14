@@ -89,6 +89,10 @@ class ScannerQualityBenchmarkTests(unittest.TestCase):
             self.assertEqual(first["question_validation"]["exact_match_rate"], 1.0)
             second = report["by_scanner"]["SCN-02 | Scanner-Y"]
             self.assertEqual(second["registration_failure_reasons"]["fiducial_not_found"], 1)
+            self.assertEqual(second["question_validation"]["silent_misread_count"], 1)
+            self.assertEqual(report["template_scopes"], [
+                {"template_id": "PSU-OMR-A4", "template_version": "1"}
+            ])
             self.assertTrue((root / "out" / "scanner_quality_benchmark.json").exists())
             self.assertTrue((root / "out" / "scanner_quality_benchmark.csv").exists())
             split_csv = root / "out" / "scanner_split_benchmark.csv"
