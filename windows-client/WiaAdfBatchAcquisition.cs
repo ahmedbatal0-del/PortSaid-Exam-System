@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace PortSaid.ScannerClient;
 
 /// <summary>
-/// WIA 2.0 ADF acquisition. Scans an exact, user-declared number of simplex pages.
+/// WIA 2.0 ADF acquisition. Requests one simplex page per transfer until the declared count is reached.
 /// Any incomplete acquisition fails the whole local batch; no partial batch is uploaded.
 /// Hardware/driver behavior must still be verified on the target scanner.
 /// </summary>
@@ -13,7 +13,7 @@ internal static class WiaAdfBatchAcquisition
     private const int WiaIpaItemCategory = 412;
     private const int WiaIpsDocumentHandlingSelect = 3088;
     private const int WiaIpsPages = 3096;
-    private const int WiaFeederSelect = 0x00000001;
+    private const int WiaFrontOnly = 0x00000001;
     private const string PngFormatId = "{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}";
     private static readonly Guid FeederCategory = new("FE131934-F84C-42AD-8DA4-6129CDDD7288");
 
@@ -91,8 +91,9 @@ internal static class WiaAdfBatchAcquisition
             try
             {
                 dynamic feederProperties = feederPropertiesObject;
-                SetWiaProperty(feederProperties, WiaIpsDocumentHandlingSelect, WiaFeederSelect);
-                SetWiaProperty(feederProperties, WiaIpsPages, expectedPages);
+                // The selected WIA item is already the FEEDER item. In WIA 2.0 this
+                // property selects the side/mode; FRONT_ONLY is not the legacy FEEDER flag.
+                SetWiaProperty(feederProperties, WiaIpsDocumentHandlingSelect, WiaFrontOnly);
             }
             finally
             {
@@ -105,6 +106,20 @@ internal static class WiaAdfBatchAcquisition
                 object? imageObject = null;
                 try
                 {
+                    // Request exactly one simplex page per transfer. WIA_IPS_PAGES is the
+                    // maximum page count for the current WIA transfer session, not the
+                    // total number of separate ShowTransfer calls made by this loop.
+                    object? pagePropertiesObject = feederItem.Properties;
+                    try
+                    {
+                        dynamic pageProperties = pagePropertiesObject;
+                        SetWiaProperty(pageProperties, WiaIpsPages, 1);
+                    }
+                    finally
+                    {
+                        ReleaseComObject(pagePropertiesObject);
+                    }
+
                     // A fresh CommonDialog per transfer avoids stale dialog state in some WIA drivers.
                     transferDialogObject = Activator.CreateInstance(dialogType)
                         ?? throw new InvalidOperationException("تعذر تهيئة عملية نقل صورة WIA.");
