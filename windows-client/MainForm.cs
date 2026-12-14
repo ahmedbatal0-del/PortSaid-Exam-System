@@ -24,7 +24,7 @@ public sealed class MainForm : Form
     private readonly Button _completeButton = new() { Text = "إنهاء الجلسة", AutoSize = true, Enabled = false };
     private readonly Button _uploadButton = new() { Text = "اختيار صور ممسوحة ورفعها", AutoSize = true, Enabled = false };
     private readonly Button _wiaButton = new() { Text = "مسح صورة واحدة من WIA", AutoSize = true, Enabled = false };
-    private readonly Button _wiaAdfButton = new() { Text = "مسح دفعة من ADF", AutoSize = true, Enabled = false };
+    private readonly Button _wiaAdfButton = new() { Text = "ADF (متوقف مؤقتًا)", AutoSize = true, Enabled = false };
     private readonly Button _discoverScannersButton = new() { Text = "اكتشاف الماسحات وقدراتها", AutoSize = true, Enabled = false };
     private readonly Label _status = new() { AutoSize = true, Text = "غير متصل بالخادم" };
     private readonly TextBox _log = new()
@@ -196,7 +196,7 @@ public sealed class MainForm : Form
         _completeButton.Enabled = !_busy && activeSession;
         _uploadButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
         _wiaButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
-        _wiaAdfButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
+        _wiaAdfButton.Enabled = false; // Re-enable only after native IWiaTransfer multipage support is implemented and field-tested.
         _discoverScannersButton.Enabled = !_busy;
     }
 
