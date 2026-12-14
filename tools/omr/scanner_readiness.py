@@ -60,7 +60,22 @@ def validate_policy(policy: dict) -> None:
                 raise ValueError(f"{field} must be a number between 0 and 1")
 
 
-def evaluate_readiness(benchmark: dict, policy: dict) -> dict:
+def not_assessed_report(reason: str) -> dict:
+    return {
+        "report_type": "FIELD_SCANNER_CRITERIA_ASSESSMENT",
+        "overall_status": "NOT_ASSESSED",
+        "dataset_type": "FIELD",
+        "test_split_only": True,
+        "scanner_results": [],
+        "authorization": "NOT_GRANTED",
+        "reason": reason,
+        "interpretation": "No readiness conclusion is possible without complete, valid, university-approved criteria.",
+    }
+
+
+def evaluate_readiness(benchmark: dict, policy: dict | None) -> dict:
+    if policy is None:
+        return not_assessed_report("No university-approved criteria file was supplied.")
     validate_policy(policy)
     scopes = benchmark.get("template_scopes", [])
     expected = [{"template_id": policy["template_id"],
@@ -112,14 +127,37 @@ def evaluate_readiness(benchmark: dict, policy: dict) -> dict:
                 checks.append({"criterion": name, "observed": actual,
                                "required": required,
                                "passed": bool(compare(actual, required))})
+        evidence_checks = {
+            "all_manifest_sheets_have_metrics", "test_sheet_count",
+            "scored_question_count", "registration_attempt_count",
+            "registration_success_rate", "silent_misread_count",
+            "review_or_nonanswer_rate",
+        }
+        insufficient = any(
+            c["criterion"] in evidence_checks and (
+                c["observed"] is None
+                or (c["criterion"] == "all_manifest_sheets_have_metrics" and c["observed"] != 0)
+                or (c["criterion"] == "test_sheet_count" and c["observed"] < c["required"])
+                or (c["criterion"] == "scored_question_count" and c["observed"] < c["required"])
+                or (c["criterion"] == "registration_attempt_count"
+                    and c["observed"] < criteria["min_test_sheets"])
+            ) for c in checks
+        )
+        status = ("INSUFFICIENT_EVIDENCE" if insufficient else
+                  "MEETS_PREAPPROVED_CRITERIA" if all(c["passed"] for c in checks)
+                  else "NOT_READY")
         results.append({
             "scanner_code": criteria["scanner_code"],
             "scanner_model": criteria["scanner_model"],
-            "status": "MEETS_PREAPPROVED_CRITERIA"
-                if all(c["passed"] for c in checks) else "DOES_NOT_MEET_PREAPPROVED_CRITERIA",
+            "status": status,
             "checks": checks,
         })
 
+    statuses = {r["status"] for r in results}
+    overall = ("INSUFFICIENT_EVIDENCE" if "INSUFFICIENT_EVIDENCE" in statuses else
+               "NOT_READY" if "NOT_READY" in statuses else
+               "TECHNICALLY_ELIGIBLE_FOR_REVIEW" if statuses == {"MEETS_PREAPPROVED_CRITERIA"}
+               else "NOT_ASSESSED")
     return {
         "report_type": "FIELD_SCANNER_CRITERIA_ASSESSMENT",
         "criteria": {k: policy[k] for k in
@@ -128,15 +166,13 @@ def evaluate_readiness(benchmark: dict, policy: dict) -> dict:
         "dataset_type": "FIELD",
         "test_split_only": True,
         "scanner_results": results,
-        "overall_status": "ALL_SCANNERS_MEET_PREAPPROVED_CRITERIA"
-            if results and all(r["status"] == "MEETS_PREAPPROVED_CRITERIA" for r in results)
-            else "ONE_OR_MORE_SCANNERS_DO_NOT_MEET_PREAPPROVED_CRITERIA",
+        "overall_status": overall,
         "authorization": "NOT_GRANTED",
         "interpretation": (
-            "Passing means only that the supplied TEST metrics meet the supplied "
-            "pre-approved criteria. It is not university certification or permission "
-            "for live examination grading; human, security, operational and governance "
-            "approval remains mandatory."
+            "TECHNICALLY_ELIGIBLE_FOR_REVIEW means only that supplied TEST metrics meet "
+            "the supplied pre-approved criteria. It is not university certification "
+            "or permission for live examination grading; formal human, security, "
+            "operational and governance approval remains mandatory."
         ),
     }
 
@@ -146,10 +182,13 @@ def main() -> int:
         description="Assess FIELD scanner TEST results against approved criteria."
     )
     parser.add_argument("--benchmark", type=Path, required=True)
-    parser.add_argument("--criteria", type=Path, required=True)
+    parser.add_argument("--criteria", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    result = evaluate_readiness(load_json(args.benchmark), load_json(args.criteria))
+    result = evaluate_readiness(
+        load_json(args.benchmark),
+        load_json(args.criteria) if args.criteria else None,
+    )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n",
                         encoding="utf-8")
