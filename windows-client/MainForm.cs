@@ -95,6 +95,13 @@ public sealed class MainForm : Form
             AddLog("تم طلب إلغاء المسح. ينتظر البرنامج استجابة تعريف الماسح قبل تنظيف الملفات المؤقتة.");
         };
         _discoverScannersButton.Click += (_, _) => DiscoverWiaScanners();
+        FormClosing += (_, e) =>
+        {
+            if (_adfCancellation is null) return;
+            _adfCancellation.Cancel();
+            e.Cancel = true;
+            AddLog("طُلب إغلاق البرنامج أثناء مسح ADF؛ أرسل البرنامج طلب إلغاء وينتظر انتهاء WIA قبل السماح بالإغلاق.");
+        };
         FormClosed += (_, _) => _http.Dispose();
     }
 
