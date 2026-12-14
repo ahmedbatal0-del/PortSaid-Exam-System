@@ -72,6 +72,12 @@ class ScannerQualityBenchmarkTests(unittest.TestCase):
             report = build_benchmark(manifest, metrics, questions, root / "out")
             self.assertEqual(report["report_type"], "FIELD_SCANNER_OPERATIONAL_BENCHMARK")
             self.assertEqual(len(report["by_scanner"]), 2)
+            self.assertEqual(len(report["by_scanner_and_conditions"]), 2)
+            self.assertEqual(report["condition_dimensions"], [
+                "scanner_code", "scanner_model", "dpi", "color_mode", "file_format",
+                "compression", "pen_category", "mark_condition", "paper_condition",
+                "orientation_condition", "template_id", "template_version", "split",
+            ])
             first = report["by_scanner"]["SCN-01 | Scanner-X"]
             self.assertEqual(first["registration_success_rate"], 1.0)
             self.assertEqual(first["question_validation"]["exact_match_rate"], 1.0)
@@ -79,6 +85,13 @@ class ScannerQualityBenchmarkTests(unittest.TestCase):
             self.assertEqual(second["registration_failure_reasons"]["fiducial_not_found"], 1)
             self.assertTrue((root / "out" / "scanner_quality_benchmark.json").exists())
             self.assertTrue((root / "out" / "scanner_quality_benchmark.csv").exists())
+            condition_csv = root / "out" / "scanner_condition_benchmark.csv"
+            self.assertTrue(condition_csv.exists())
+            with condition_csv.open("r", encoding="utf-8-sig", newline="") as stream:
+                condition_rows = list(csv.DictReader(stream))
+            self.assertEqual(len(condition_rows), 2)
+            self.assertEqual({row["pen_category"] for row in condition_rows},
+                             {"blue_ballpoint"})
 
     def test_rejects_failed_registration_without_reason(self):
         with tempfile.TemporaryDirectory() as directory:
