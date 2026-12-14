@@ -142,7 +142,7 @@ internal static class WiaAdfBatchAcquisition
             {
                 var bmpPath = temporaryBmpFiles[index];
                 var pngPath = Path.Combine(destinationDirectory, $"page-{index + 1:D4}.png");
-                EnsureBmpFile(bmpPath, index + 1);
+                WiaBmpFileValidation.EnsureBmpFile(bmpPath, index + 1);
                 using (var bitmap = new Bitmap(bmpPath))
                     bitmap.Save(pngPath, ImageFormat.Png);
 
@@ -230,18 +230,6 @@ internal static class WiaAdfBatchAcquisition
         {
             ReleaseComObject(propertyObject);
         }
-    }
-
-    private static void EnsureBmpFile(string path, int pageNumber)
-    {
-        using var stream = File.OpenRead(path);
-        if (stream.Length < 14)
-            throw new InvalidDataException($"ملف BMP للصفحة {pageNumber} أقصر من الحد الأدنى.");
-
-        var signature = new byte[2];
-        if (stream.Read(signature, 0, signature.Length) != signature.Length ||
-            signature[0] != (byte)'B' || signature[1] != (byte)'M')
-            throw new InvalidDataException($"توقيع BMP غير صالح للصفحة {pageNumber}.");
     }
 
     private static bool TryReadGuid(object? value, out Guid guid)
