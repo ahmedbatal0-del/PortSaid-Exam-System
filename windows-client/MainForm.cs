@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace PortSaid.ScannerClient;
@@ -391,37 +390,13 @@ public sealed class MainForm : Form
         SetBusy(true);
         try
         {
-            var dialogType = Type.GetTypeFromProgID("WIA.CommonDialog");
-            if (dialogType is null)
-                throw new InvalidOperationException("مكوّن Windows Image Acquisition (WIA) غير متاح على هذا الجهاز.");
-
-            object? dialogObject = null;
-            object? imageObject = null;
-            try
+            temporaryImagePath = Path.Combine(
+                Path.GetTempPath(), $"portsaid-scan-{Guid.NewGuid():N}.png");
+            var acquisition = new WiaScannerAcquisition();
+            if (!acquisition.TryAcquireSinglePage(temporaryImagePath))
             {
-                dialogObject = Activator.CreateInstance(dialogType)
-                    ?? throw new InvalidOperationException("تعذر تهيئة واجهة WIA.");
-                dynamic dialog = dialogObject;
-                imageObject = dialog.ShowAcquireImage(
-                    1, 1, 0,
-                    "{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}",
-                    true, true, false);
-                if (imageObject is null)
-                {
-                    AddLog("ألغى المستخدم عملية المسح من نافذة WIA.");
-                    return;
-                }
-                temporaryImagePath = Path.Combine(
-                    Path.GetTempPath(), $"portsaid-scan-{Guid.NewGuid():N}.png");
-                dynamic image = imageObject;
-                image.SaveFile(temporaryImagePath);
-            }
-            finally
-            {
-                if (imageObject is not null && Marshal.IsComObject(imageObject))
-                    Marshal.FinalReleaseComObject(imageObject);
-                if (dialogObject is not null && Marshal.IsComObject(dialogObject))
-                    Marshal.FinalReleaseComObject(dialogObject);
+                AddLog("ألغى المستخدم عملية المسح من نافذة WIA.");
+                return;
             }
 
             AddLog("تم التقاط الصورة عبر WIA؛ جارٍ إرسالها إلى جلسة المسح المحددة.");
