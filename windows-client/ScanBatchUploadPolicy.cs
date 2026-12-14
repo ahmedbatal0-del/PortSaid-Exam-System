@@ -37,6 +37,11 @@ internal static class ScanBatchUploadPolicy
                 await upload(items[index], index);
                 accepted++;
             }
+            catch (OperationCanceledException)
+            {
+                // Cancellation is not a rejected page; stop immediately and preserve cancellation semantics.
+                throw;
+            }
             catch (Exception ex)
             {
                 failures.Add(new ScanBatchUploadFailure<T>(index, items[index], ex));
