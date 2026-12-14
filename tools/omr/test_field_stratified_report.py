@@ -70,6 +70,27 @@ class FieldStratifiedReportTests(unittest.TestCase):
             self.assertTrue((root / "out" / "field_stratified_summary.json").exists())
             self.assertTrue((root / "out" / "field_stratified_summary.csv").exists())
 
+    def test_review_reference_is_excluded_from_option_confusion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "manifest.csv"
+            questions = root / "questions.csv"
+            write_csv(manifest, [manifest_row("FIELD-001", "GROUP-001")], FIELDS)
+            row = question_row("FIELD-001", 1, "not_scored")
+            row.update({
+                "reference_status": "REVIEW",
+                "reference_answer": "",
+                "reference_marked_options": "",
+                "predicted_status": "REVIEW",
+                "predicted_answer": "",
+                "predicted_marked_options": "",
+            })
+            write_csv(questions, [row], list(row))
+            report = build_report(questions, manifest, root / "out", 100, 1)
+            confusion = report["overall_descriptive_only"]["option_confusion"]
+            self.assertEqual(confusion, {"tp": 0, "fp": 0, "fn": 0, "tn": 0})
+            self.assertEqual(report["overall_descriptive_only"]["review_reference_count"], 1)
+
     def test_rejects_synthetic_rows(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
