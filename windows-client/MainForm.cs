@@ -24,6 +24,7 @@ public sealed class MainForm : Form
     private readonly Button _completeButton = new() { Text = "إنهاء الجلسة", AutoSize = true, Enabled = false };
     private readonly Button _uploadButton = new() { Text = "اختيار صور ممسوحة ورفعها", AutoSize = true, Enabled = false };
     private readonly Button _wiaButton = new() { Text = "مسح صورة من جهاز WIA", AutoSize = true, Enabled = false };
+    private readonly Button _discoverScannersButton = new() { Text = "اكتشاف الماسحات وقدراتها", AutoSize = true, Enabled = false };
     private readonly Label _status = new() { AutoSize = true, Text = "غير متصل بالخادم" };
     private readonly TextBox _log = new()
     {
@@ -82,6 +83,7 @@ public sealed class MainForm : Form
         _completeButton.Click += async (_, _) => await CompleteSessionAsync();
         _uploadButton.Click += async (_, _) => await UploadImagesAsync();
         _wiaButton.Click += async (_, _) => await ScanFromWiaAsync();
+        _discoverScannersButton.Click += (_, _) => DiscoverWiaScanners();
         FormClosed += (_, _) => _http.Dispose();
     }
 
@@ -142,6 +144,7 @@ public sealed class MainForm : Form
         var flow = NewFlow();
         flow.Controls.Add(_uploadButton);
         flow.Controls.Add(_wiaButton);
+        flow.Controls.Add(_discoverScannersButton);
         flow.Controls.Add(new Label
         {
             Text = "يدعم PNG وJPG. يجب أن تحتوي كل ورقة على QR صالح صادر من النظام؛ كل تذكرة هوية تُستخدم مرة واحدة.",
@@ -190,6 +193,7 @@ public sealed class MainForm : Form
         _completeButton.Enabled = !_busy && activeSession;
         _uploadButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
         _wiaButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
+        _discoverScannersButton.Enabled = !_busy;
     }
 
     private void ConfigureApi()
@@ -377,6 +381,40 @@ public sealed class MainForm : Form
         };
         if (picker.ShowDialog(this) != DialogResult.OK || picker.FileNames.Length == 0) return;
         await UploadPathsAsync(picker.FileNames, manageBusy: true, confirm: true);
+    }
+
+    private void DiscoverWiaScanners()
+    {
+        if (_busy) return;
+        try
+        {
+            var scanners = WiaScannerDiscovery.Discover();
+            if (scanners.Count == 0)
+            {
+                AddLog("لم يعثر WIA على ماسحات مثبتة/متاحة.");
+                MessageBox.Show("لم يعثر Windows Image Acquisition على ماسحات متاحة. تحقق من تعريف الجهاز واتصاله.", "اكتشاف الماسحات", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            AddLog($"اكتشاف {scanners.Count} جهاز/أجهزة WIA:");
+            foreach (var scanner in scanners)
+            {
+                AddLog($"- {scanner.Display}");
+                AddLog($"  Device ID: {scanner.DeviceId}");
+                AddLog($"  {scanner.CapabilityNote}");
+            }
+
+            MessageBox.Show(
+                string.Join(Environment.NewLine, scanners.Select((scanner, index) => $"{index + 1}. {scanner.Display}")),
+                "قدرات الماسحات المكتشفة (وفق تعريف WIA)",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            AddLog($"تعذر اكتشاف الماسحات: {ex.Message}");
+            MessageBox.Show(ex.Message, "اكتشاف الماسحات", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private async Task ScanFromWiaAsync()
