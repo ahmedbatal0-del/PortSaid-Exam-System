@@ -7,8 +7,8 @@
 النطاق الحالي:
 - ADF أحادي الوجه (Simplex) فقط.
 - يحدد المشغل عدد الصفحات المتوقع.
-- يطلب البرنامج صفحة واحدة في كل استدعاء `ShowTransfer` مع `WIA_IPS_PAGES=1`؛ هذا التسلسل تجريبي وليس ضمانًا لتوافق جميع تعريفات WIA.
-- توثيق Microsoft يصف `WIA_IPS_PAGES` بأنه عدد الصفحات المطلوب اكتسابها من ADF في جلسة المسح؛ يجب التحقق ميدانيًا من سلوك استدعاءات النقل المتكررة على الطراز المستهدف.
+- التنفيذ المطلوب: ضبط `WIA_IPS_PAGES=N` ثم استدعاء `IWiaTransfer::Download` مرة واحدة، واستلام كل صفحة عبر `IWiaTransferCallback::GetNextStream`.
+- لا يُعاد تفعيل الزر قبل تنفيذ هذا المسار واجتياز الاختبارات الميدانية.
 - لا يوجد دعم Duplex أو TWAIN أو ضمان DPI/الألوان في هذا الإصدار.
 - لا تجرّب على أوراق طلاب حقيقية أو بيانات شخصية.
 
@@ -44,7 +44,10 @@
 | ADF-09 | جودة الصورة | افحص كل صورة مكبرة | لا يوجد قص للمحتوى أو ظلال/طمس يمنع قراءة QR والعلامات |
 | ADF-10 | فشل الشبكة بعد المسح | بعد اكتمال المسح المحلي، اقطع الاتصال أثناء الرفع في بيئة اختبار | يسجل المشغل عدد الأوراق المقبولة والمرفوضة؛ لا يفترض النظام أن الرفع ذري |
 
-## مرجع تصميم التنفيذ\nراجع [تصميم WIA 2.0 متعدد الصفحات](WIA_ADF_MULTIPAGE_DESIGN_AR.md) ونموذج Microsoft الرسمي [DataCancel.cpp](https://github.com/microsoft/Windows-classic-samples/blob/main/Samples/Win7Samples/multimedia/wia/datacancel/DataCancel.cpp).\n\n## خطوات التنفيذ
+## مرجع تصميم التنفيذ\nراجع [تصميم WIA 2.0 متعدد الصفحات](WIA_ADF_MULTIPAGE_DESIGN_AR.md) ونموذج Microsoft الرسمي [DataCancel.cpp](https://github.com/microsoft/Windows-classic-samples/blob/main/Samples/Win7Samples/multimedia/wia/datacancel/DataCancel.cpp).\n\n## مرجع تصميم التنفيذ
+راجع [تصميم WIA 2.0 متعدد الصفحات](WIA_ADF_MULTIPAGE_DESIGN_AR.md) ونموذج Microsoft الرسمي [DataCancel.cpp](https://github.com/microsoft/Windows-classic-samples/blob/main/Samples/Win7Samples/multimedia/wia/datacancel/DataCancel.cpp).
+
+## خطوات التنفيذ
 
 1. تأكد من أن الماسح متصل وأن تعريف WIA ظاهر في Windows.
 2. سجل بيانات الجهاز والتعريف في الجدول.
