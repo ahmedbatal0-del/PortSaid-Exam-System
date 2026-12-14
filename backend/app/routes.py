@@ -427,8 +427,8 @@ def validate_template_layout(layout: dict, page_width_mm: Decimal, page_height_m
         return isinstance(roi, list) and len(roi) == 4 and all(isinstance(v, (int, float)) for v in roi) and all(0 <= v <= 1 for v in roi) and roi[2] > 0 and roi[3] > 0 and roi[0] + roi[2] <= 1 and roi[1] + roi[3] <= 1
 
     fiducials = layout.get("fiducials")
-    if not isinstance(fiducials, list) or len(fiducials) < 4:
-        raise HTTPException(status_code=422, detail="At least four fiducial regions are required")
+    if not isinstance(fiducials, list) or len(fiducials) != 4:
+        raise HTTPException(status_code=422, detail="Exactly four fiducial regions are required by the current registration engine")
     ids = set()
     for marker in fiducials:
         if not isinstance(marker, dict) or not isinstance(marker.get("id"), str) or not valid_roi(marker.get("roi")):
