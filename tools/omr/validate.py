@@ -77,6 +77,12 @@ def main() -> int:
             raise ValueError(f"reference_answer must be one of option_labels for {key}")
         if status == "ANSWER" and not row["reference_answer"]:
             raise ValueError(f"ANSWER reference requires reference_answer for {key}")
+        if status == "ANSWER" and options(row["reference_marked_options"]) != {row["reference_answer"]}:
+            raise ValueError(f"ANSWER reference must contain exactly its reference_answer in reference_marked_options for {key}")
+        if status == "BLANK" and options(row["reference_marked_options"]):
+            raise ValueError(f"BLANK reference cannot contain marked options for {key}")
+        if status == "MULTIPLE" and len(options(row["reference_marked_options"])) < 2:
+            raise ValueError(f"MULTIPLE reference requires at least two marked options for {key}")
         if status != "ANSWER" and row["reference_answer"]:
             raise ValueError(f"Only ANSWER reference rows may contain reference_answer for {key}")
         split = row.get("split", "").strip().upper()
@@ -113,6 +119,7 @@ def main() -> int:
         selected = [(key, ref) for key, ref in references.items()
                     if ref["dataset_type"] == dataset]
         counts = Counter()
+        status_confusion = Counter()
         option_counts = Counter()
         determinate = 0
         exact = 0
@@ -126,6 +133,7 @@ def main() -> int:
                        (refstatus != "ANSWER" or panswer == ref["reference_answer"]))
             counts[f"reference_{refstatus.lower()}"] += 1
             counts[f"prediction_{pstatus.lower()}"] += 1
+            status_confusion[f"{refstatus}->{pstatus}"] += 1
             if is_determinate:
                 determinate += 1
                 exact += int(matched)
@@ -159,6 +167,7 @@ def main() -> int:
             "question_exact_match_rate": safe_rate(exact, determinate),
             "question_error_rate": safe_rate(determinate - exact, determinate),
             "status_counts": dict(counts),
+            "status_confusion": dict(status_confusion),
             "option_confusion": {"tp": tp, "fp": fp, "fn": fn, "tn": tn},
             "option_sensitivity_recall": safe_rate(tp, tp + fn),
             "option_specificity": safe_rate(tn, tn + fp),
