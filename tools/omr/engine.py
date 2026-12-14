@@ -61,7 +61,11 @@ def load_layout(path: Path) -> dict[str, Any]:
     return layout
 
 
-def roi_ink_ratio(gray: np.ndarray, roi: list[float], dark_pixel_threshold: int) -> float:
+def roi_ink_ratio(gray: np.ndarray, roi: list[float], dark_pixel_threshold: int,
+                   measurement_fraction: float = 0.60) -> float:
+    """Measure ink in the central part of a bubble ROI, excluding its printed ring."""
+    if not 0.2 <= measurement_fraction <= 1.0:
+        raise ValueError("measurement_fraction must be between 0.2 and 1.0")
     height, width = gray.shape[:2]
     x, y, w, h = roi
     x0, y0 = int(round(x * width)), int(round(y * height))
@@ -69,7 +73,15 @@ def roi_ink_ratio(gray: np.ndarray, roi: list[float], dark_pixel_threshold: int)
     crop = gray[y0:y1, x0:x1]
     if crop.size == 0 or crop.shape[0] < 3 or crop.shape[1] < 3:
         raise ValueError("ROI is empty or too small; review the template geometry")
-    # The layout should target the bubble's inner fill area, not its printed border.
+    # PDF currently draws the bubble outline inside its ROI. Use a centered inner
+    # window so the printed ring does not itself cross the mark threshold.
+    inner_w = max(3, int(round(crop.shape[1] * measurement_fraction)))
+    inner_h = max(3, int(round(crop.shape[0] * measurement_fraction)))
+    cx, cy = crop.shape[1] // 2, crop.shape[0] // 2
+    left = max(0, cx - inner_w // 2)
+    top = max(0, cy - inner_h // 2)
+    crop = crop[top:min(crop.shape[0], top + inner_h),
+                left:min(crop.shape[1], left + inner_w)]
     return float(np.mean(crop < dark_pixel_threshold))
 
 
