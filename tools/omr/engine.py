@@ -18,6 +18,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+from registration import register_scan
+
 
 def classify_scores(scores: dict[str, float], mark_ratio_min: float = 0.18,
                     min_margin: float = 0.06) -> tuple[str, str, float]:
@@ -70,11 +72,32 @@ def roi_ink_ratio(gray: np.ndarray, roi: list[float], dark_pixel_threshold: int)
 
 def analyze_image(image_path: Path, layout: dict[str, Any], sheet_id: str,
                   dark_pixel_threshold: int = 160, mark_ratio_min: float = 0.18,
-                  min_margin: float = 0.06) -> list[dict[str, str]]:
+                  min_margin: float = 0.06, register_page: bool = False,
+                  dpi: int = 300, registered_out: Path | None = None) -> list[dict[str, str]]:
     image = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
     if image is None:
         raise ValueError(f"Cannot read image: {image_path}")
+    registration_error = ""
+    if register_page:
+        try:
+            result = register_scan(image, layout, dpi=dpi)
+            image = result.aligned
+            if registered_out is not None:
+                registered_out.parent.mkdir(parents=True, exist_ok=True)
+                if not cv2.imwrite(str(registered_out), image):
+                    raise ValueError("Could not write registered image")
+        except (ValueError, cv2.error) as exc:
+            registration_error = str(exc)
     rows = []
+    if registration_error:
+        return [{
+            "sheet_id": sheet_id,
+            "question_no": str(question["question_no"]),
+            "predicted_answer": "",
+            "status": "REVIEW",
+            "confidence": "0.0000",
+            "review_reason": registration_error,
+        } for question in layout["questions"]]
     for question in layout["questions"]:
         scores = {
             str(option): roi_ink_ratio(image, roi, dark_pixel_threshold)
@@ -87,6 +110,7 @@ def analyze_image(image_path: Path, layout: dict[str, Any], sheet_id: str,
             "predicted_answer": answer,
             "status": status,
             "confidence": f"{confidence:.4f}",
+            "review_reason": "",
         })
     return rows
 
@@ -100,19 +124,28 @@ def main() -> int:
     parser.add_argument("--dark-pixel-threshold", type=int, default=160)
     parser.add_argument("--mark-ratio-min", type=float, default=0.18)
     parser.add_argument("--min-margin", type=float, default=0.06)
+    parser.add_argument("--register", action="store_true",
+                        help="Register the scan using the template fiducials and QR position before OMR")
+    parser.add_argument("--dpi", type=int, default=300,
+                        help="Target template raster DPI when --register is enabled")
+    parser.add_argument("--registered-out", type=Path,
+                        help="Optional path to save the aligned image")
     args = parser.parse_args()
     if not 0 <= args.dark_pixel_threshold <= 255:
         raise ValueError("--dark-pixel-threshold must be 0..255")
     layout = load_layout(args.layout)
     rows = analyze_image(args.image, layout, args.sheet_id,
-                         args.dark_pixel_threshold, args.mark_ratio_min, args.min_margin)
+                         args.dark_pixel_threshold, args.mark_ratio_min, args.min_margin,
+                         args.register, args.dpi, args.registered_out)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["sheet_id", "question_no", "predicted_answer", "status", "confidence"])
+        writer = csv.DictWriter(f, fieldnames=["sheet_id", "question_no", "predicted_answer", "status", "confidence", "review_reason"])
         writer.writeheader()
         writer.writerows(rows)
     print(f"Processed {len(rows)} questions. Output: {args.out}")
-    print("WARNING: prototype only; page registration, identity validation and threshold calibration are not included.")
+    if args.register:
+        print("Page registration was requested; inspect REVIEW rows before any downstream use.")
+    print("WARNING: prototype only; QR identity validation, threshold calibration and production validation are not included.")
     return 0
 
 
