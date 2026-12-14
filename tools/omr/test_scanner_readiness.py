@@ -30,6 +30,9 @@ class ScannerReadinessTests(unittest.TestCase):
             "by_scanner_and_split": {
                 "SCN-01 | Scanner-X | TEST": {
                     "sheet_count": 25,
+                    "manifest_sheet_count": 25,
+                    "metrics_sheet_count": 25,
+                    "missing_metrics_sheet_count": 0,
                     "registration_attempt_count": 25,
                     "registration_success_rate": 1.0,
                     "processing_ms": {"count": 25},
@@ -59,6 +62,16 @@ class ScannerReadinessTests(unittest.TestCase):
         result = evaluate_readiness(self.benchmark, self.policy)
         self.assertEqual(result["scanner_results"][0]["status"],
                          "DOES_NOT_MEET_PREAPPROVED_CRITERIA")
+
+    def test_missing_metrics_for_manifest_sheet_fails_closed(self):
+        metrics = self.benchmark["by_scanner_and_split"]["SCN-01 | Scanner-X | TEST"]
+        metrics["manifest_sheet_count"] = 25
+        metrics["metrics_sheet_count"] = 24
+        metrics["missing_metrics_sheet_count"] = 1
+        result = evaluate_readiness(self.benchmark, self.policy)
+        failed = {check["criterion"] for check in result["scanner_results"][0]["checks"]
+                  if not check["passed"]}
+        self.assertIn("all_manifest_sheets_have_metrics", failed)
 
     def test_template_mismatch_is_rejected(self):
         self.benchmark["template_scopes"][0]["template_version"] = "2"
