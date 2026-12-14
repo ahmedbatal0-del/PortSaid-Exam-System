@@ -25,6 +25,8 @@ public sealed class MainForm : Form
     private readonly Button _uploadButton = new() { Text = "اختيار صور ممسوحة ورفعها", AutoSize = true, Enabled = false };
     private readonly Button _wiaButton = new() { Text = "مسح صورة واحدة من WIA", AutoSize = true, Enabled = false };
     private readonly Button _wiaAdfButton = new() { Text = "ADF (متوقف مؤقتًا)", AutoSize = true, Enabled = false };
+    private readonly Button _cancelAdfButton = new() { Text = "إلغاء مسح ADF", AutoSize = true, Enabled = false };
+    private CancellationTokenSource? _adfCancellation;
     private readonly Button _discoverScannersButton = new() { Text = "اكتشاف الماسحات وقدراتها", AutoSize = true, Enabled = false };
     private readonly Label _status = new() { AutoSize = true, Text = "غير متصل بالخادم" };
     private readonly TextBox _log = new()
@@ -85,6 +87,13 @@ public sealed class MainForm : Form
         _uploadButton.Click += async (_, _) => await UploadImagesAsync();
         _wiaButton.Click += async (_, _) => await ScanFromWiaAsync();
         _wiaAdfButton.Click += async (_, _) => await ScanAdfBatchAsync();
+        _cancelAdfButton.Click += (_, _) =>
+        {
+            if (_adfCancellation is null || _adfCancellation.IsCancellationRequested) return;
+            _adfCancellation.Cancel();
+            _cancelAdfButton.Enabled = false;
+            AddLog("تم طلب إلغاء المسح. ينتظر البرنامج استجابة تعريف الماسح قبل تنظيف الملفات المؤقتة.");
+        };
         _discoverScannersButton.Click += (_, _) => DiscoverWiaScanners();
         FormClosed += (_, _) => _http.Dispose();
     }
@@ -147,6 +156,7 @@ public sealed class MainForm : Form
         flow.Controls.Add(_uploadButton);
         flow.Controls.Add(_wiaButton);
         flow.Controls.Add(_wiaAdfButton);
+        flow.Controls.Add(_cancelAdfButton);
         flow.Controls.Add(_discoverScannersButton);
         flow.Controls.Add(new Label
         {
@@ -196,7 +206,8 @@ public sealed class MainForm : Form
         _completeButton.Enabled = !_busy && activeSession;
         _uploadButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
         _wiaButton.Enabled = !_busy && _token is not null && hasExam && activeSession;
-        _wiaAdfButton.Enabled = false; // Re-enable only after native IWiaTransfer multipage support is implemented and field-tested.
+        _wiaAdfButton.Enabled = false; // Keep disabled until real-device ADF field tests pass.
+        _cancelAdfButton.Enabled = _adfCancellation is not null && !_adfCancellation.IsCancellationRequested;
         _discoverScannersButton.Enabled = !_busy;
     }
 
@@ -471,15 +482,23 @@ public sealed class MainForm : Form
 
         var expectedPages = options.ExpectedPages;
         if (MessageBox.Show(
-            $"سيحاول البرنامج مسح {expectedPages} صفحة أحادية الوجه من وحدة ADF.\nلن تُرفع أي صفحة إذا لم يكتمل المسح المحلي للعدد المطلوب.\nتأكد من تحميل العدد نفسه وعدم تفعيل المسح المزدوج في تعريف الجهاز. متابعة؟",
+            $"سيحاول البرنامج مسح {expectedPages} صفحة أحادية الوجه من وحدة ADF.\\nلن تُرفع أي صفحة إذا لم يكتمل المسح المحلي للعدد المطلوب.\\nتأكد من تحميل العدد نفسه وعدم تفعيل المسح المزدوج في تعريف الجهاز. متابعة؟",
             "تأكيد مسح دفعة ADF", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
 
         var tempDirectory = Path.Combine(Path.GetTempPath(), $"portsaid-adf-{Guid.NewGuid():N}");
+        using var cancellation = new CancellationTokenSource();
+        _adfCancellation = cancellation;
         SetBusy(true);
         try
         {
-            var pages = WiaAdfBatchAcquisition.Acquire(tempDirectory, expectedPages);
+            AddLog("بدأ مسح ADF على خيط STA مستقل؛ يمكن طلب الإلغاء من زر الإلغاء.");
+            var pages = await WiaAdfAcquisitionRunner.AcquireAsync(
+                tempDirectory, expectedPages, cancellation.Token);
+
+            _adfCancellation = null;
+            UpdateActions();
+
             if (pages is null)
             {
                 AddLog("ألغى المستخدم اختيار جهاز ADF.");
@@ -489,6 +508,12 @@ public sealed class MainForm : Form
             AddLog($"اكتمل المسح المحلي: {pages.Count} صفحة. لم يبدأ الرفع قبل اكتمال العدد المحدد.");
             await UploadPathsAsync(pages.ToArray(), manageBusy: false, confirm: false, stopOnFirstFailure: true);
         }
+        catch (OperationCanceledException)
+        {
+            AddLog("أُلغيت عملية مسح ADF. لن تُرفع الصفحات الجزئية، وسيتم تنظيف الملفات المؤقتة بعد عودة WIA.");
+            MessageBox.Show("تم طلب إلغاء المسح. لن تُرفع أي صفحة من الدفعة غير المكتملة.", "إلغاء مسح ADF",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
         catch (Exception ex)
         {
             AddLog($"فشلت دفعة ADF ولم تُرفع الصفحات الجزئية: {ex.Message}");
@@ -496,6 +521,7 @@ public sealed class MainForm : Form
         }
         finally
         {
+            _adfCancellation = null;
             try
             {
                 if (Directory.Exists(tempDirectory))
