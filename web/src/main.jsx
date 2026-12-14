@@ -314,6 +314,8 @@ function App() {
     ['settings', 'الإعدادات', Settings]
   ];
   const title = menu.find(x => x[0] === active)?.[1] || 'لوحة المعلومات';
+  const pendingReviewQueue = reviewQueue.filter(item => !item.reviewed_at);
+  const reviewedHistory = reviewQueue.filter(item => item.reviewed_at);
 
   if (!token) return <div className="login-screen"><form className="login-card" onSubmit={login}><div className="login-logo"><BookOpenCheck size={30}/></div><h1>نظام التصحيح الإلكتروني</h1><p>جامعة بورسعيد</p>{loginError && <div className="notice">{loginError}</div>}<label className="field">اسم المستخدم<input required value={loginUser} onChange={e=>setLoginUser(e.target.value)}/></label><label className="field">كلمة المرور<input required type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)}/></label><button className="primary">تسجيل الدخول</button></form></div>;
 
@@ -364,7 +366,7 @@ function App() {
           <div className="form-grid">
             <Field label="الامتحان"><select value={omrExam} onChange={e=>loadOmrWorkspace(e.target.value)}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
             <div className="field"><span>الأوراق المستلمة</span><strong>{receivedSheets.length}</strong></div>
-            <div className="field"><span>أسئلة في قائمة المراجعة</span><strong>{reviewQueue.length}</strong></div>
+            <div className="field"><span>بانتظار المراجعة</span><strong>{pendingReviewQueue.length}</strong></div><div className="field"><span>تمت مراجعتها</span><strong>{reviewedHistory.length}</strong></div>
           </div>
           {omrBusy && <div className="notice">جارٍ تنفيذ الطلب...</div>}
           <h3 className="subheading">الأوراق المتاحة للتشغيل</h3>
@@ -373,21 +375,34 @@ function App() {
             <div className="row-actions"><button className="text-button" onClick={()=>setSelectedScan(sheet.answer_sheet_id)}>عرض الصورة</button><button className="primary small-button" disabled={omrBusy || sheet.latest_run_status==='running'} onClick={()=>runOmr(sheet.answer_sheet_id)}>تشغيل OMR</button></div>
           ])}/>
           {selectedScan && <div className="scan-preview"><div className="panel-head"><div><h3>المراجعة البصرية للصورة بعد تصحيح المنظور</h3><p dir="ltr">{selectedScan}</p>{selectedReviewItem && <p>السؤال {selectedReviewItem.question_number} · القراءة الآلية: {selectedReviewItem.predicted_answer || 'غير واضحة'} · الثقة: {(Number(selectedReviewItem.confidence || 0)*100).toFixed(1)}%</p>}</div><button className="text-button" onClick={()=>{setSelectedScan('');setSelectedReviewItem(null);setScanZoom(1);}}>إغلاق</button></div>{scanPreviewUrl ? <><div className="scan-zoom-toolbar"><span>تكبير موضع السؤال</span><button type="button" className="text-button" onClick={()=>setScanZoom(v=>Math.max(1,Number((v-0.5).toFixed(1))))} disabled={scanZoom<=1}>−</button><strong>{scanZoom.toFixed(1)}×</strong><button type="button" className="text-button" onClick={()=>setScanZoom(v=>Math.min(5,Number((v+0.5).toFixed(1))))} disabled={scanZoom>=5}>+</button><button type="button" className="text-button" onClick={()=>setScanZoom(1)}>عرض كامل</button><input aria-label="مستوى تكبير الصورة" type="range" min="1" max="5" step="0.5" value={scanZoom} onChange={e=>setScanZoom(Number(e.target.value))}/></div><div className="scan-image-stage">{(()=>{const q=(selectedReviewItem?.template_layout?.questions || []).find(x=>Number(x.question_no)===Number(selectedReviewItem?.question_number));const rois=Object.values(q?.options || {});const center=rois.length?[(Math.min(...rois.map(r=>r[0]))+Math.max(...rois.map(r=>r[0]+r[2])))/2,(Math.min(...rois.map(r=>r[1]))+Math.max(...rois.map(r=>r[1]+r[3])))/2]:[0.5,0.5];return <div className="scan-zoom-layer" style={{'--scan-zoom':scanZoom,'--scan-origin':(center[0]*100)+'% '+(center[1]*100)+'%'}}><img src={scanPreviewUrl} alt="صورة ورقة الإجابة الممسوحة"/>{selectedReviewItem && (q ? <div className="roi-overlay" aria-label="مناطق اختيارات السؤال">{Object.entries(q.options || {}).map(([option,roi])=><div key={option} className={'roi-marker '+(option===selectedReviewItem.predicted_answer?'roi-predicted':'')} style={{left:(roi[0]*100)+'%',top:(roi[1]*100)+'%',width:(roi[2]*100)+'%',height:(roi[3]*100)+'%'}}><span>{option}</span></div>)}</div> : <p className="roi-warning">لم تتوفر إحداثيات السؤال في القالب لهذه النتيجة.</p>)}</div>;})()}</div></> : <p>جارٍ تحميل الصورة...</p>}<p className="scan-legend"><span className="legend-box"/> مناطق الاختيارات المحددة من القالب <span className="legend-box predicted"/> الاختيار الذي قرأه المحرك</p></div>}
-          <h3 className="subheading">قائمة الأسئلة المطلوب مراجعتها</h3>
-          {reviewQueue.length===0 ? <div className="empty-state compact"><p>لا توجد أسئلة في قائمة المراجعة لهذا الامتحان، أو لم يتم تشغيل OMR بعد.</p></div> : <div className="review-list">{reviewQueue.map(item=>{
-            const choice=reviewChoices[item.question_result_id] || {decision:item.result_status==='ANSWER'?'accepted':'marked_blank',answer:'',note:''};
+          <h3 className="subheading">الأسئلة التي تحتاج مراجعة بشرية ({pendingReviewQueue.length})</h3>
+          {pendingReviewQueue.length===0 ? <div className="empty-state compact"><p>لا توجد أسئلة معلقة للمراجعة في هذا الامتحان.</p></div> : <div className="review-list">{pendingReviewQueue.map(item=>{
+            const choice=reviewChoices[item.question_result_id] || {decision:'corrected',answer:'',note:''};
             return <article className="review-card" key={item.question_result_id}>
-              <div className="review-meta"><b>السؤال {item.question_number}</b><span className={'status-pill '+item.result_status.toLowerCase()}>{item.result_status}</span><small>الثقة: {Number(item.confidence).toFixed(3)}</small></div>
-              <p>الإجابة المقروءة: <b>{item.predicted_answer || 'لا توجد قراءة واضحة'}</b></p>
+              <div className="review-meta"><b>السؤال {item.question_number}</b><span className={'status-pill '+item.result_status.toLowerCase()}>{item.result_status}</span><small>درجة ثقة المحرك: {Number(item.confidence).toFixed(3)}</small></div>
+              <p>قراءة المحرك: <b>{item.predicted_answer || 'لا توجد قراءة واضحة'}</b></p>
               {item.review_reason && <p className="review-reason">{item.review_reason}</p>}
               <button className="text-button visual-inspect" onClick={()=>{setSelectedScan(item.answer_sheet_id);setSelectedReviewItem(item);setScanZoom(3);}}>فحص موضع الإجابة على الصورة</button>
-              {item.reviewed_at && <p className="review-done">تمت المراجعة سابقًا: {item.reviewed_answer || 'فارغ'}</p>}
               <div className="review-controls">
                 <label className="field"><span>قرار المراجع</span><select value={choice.decision} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,decision:e.target.value}}))}><option value="accepted" disabled={item.result_status!=='ANSWER'}>اعتماد القراءة الآلية</option><option value="corrected">تصحيح الإجابة</option><option value="marked_blank">اعتبار السؤال فارغًا</option></select></label>
-                {choice.decision==='corrected' && <label className="field"><span>الإجابة الصحيحة بعد المراجعة</span><input value={choice.answer} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,answer:e.target.value.toUpperCase()}}))} placeholder="A / B / C / D"/></label>}
+                {choice.decision==='corrected' && <label className="field"><span>الإجابة بعد المراجعة</span><input value={choice.answer} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,answer:e.target.value.toUpperCase()}}))} placeholder="A / B / C / D"/></label>}
                 <label className="field"><span>ملاحظة (اختياري)</span><input value={choice.note || ''} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,note:e.target.value}}))}/></label>
                 <button className="primary" onClick={()=>submitOmrReview(item)}>حفظ قرار المراجعة</button>
               </div>
+            </article>;
+          })}</div>}
+          <h3 className="subheading">سجل المراجعة والمقارنة ({reviewedHistory.length})</h3>
+          {reviewedHistory.length===0 ? <div className="empty-state compact"><p>ستظهر هنا الأسئلة بعد حفظ قرارات المراجعين.</p></div> : <div className="review-history-list">{reviewedHistory.map(item=>{
+            const before=item.predicted_answer || 'لا توجد قراءة';
+            const after=item.reviewed_answer === '' ? 'فارغ' : (item.reviewed_answer || 'غير مسجل');
+            const changed=(item.predicted_answer || '') !== (item.reviewed_answer || '');
+            const decisionLabel={accepted:'اعتماد القراءة',corrected:'تصحيح يدوي',marked_blank:'تأكيد الفراغ'}[item.last_review_decision] || 'مراجعة مسجلة';
+            return <article className="review-history-card" key={item.question_result_id}>
+              <div className="review-history-head"><b>السؤال {item.question_number}</b><span className={changed?'history-changed':'history-same'}>{changed?'تغيرت القراءة':'مطابقة لقراءة المحرك'}</span></div>
+              <div className="review-comparison"><div><small>قراءة OMR</small><strong>{before}</strong></div><span className="comparison-arrow">←</span><div><small>قرار المراجع</small><strong>{after}</strong></div></div>
+              <p className="history-decision">{decisionLabel} · {item.last_reviewer_name || 'مراجع مسجل'} · {item.last_review_event_at ? new Date(item.last_review_event_at).toLocaleString('ar-EG') : new Date(item.reviewed_at).toLocaleString('ar-EG')}</p>
+              {item.review_note && <p className="history-note">ملاحظة: {item.review_note}</p>}
+              <button className="text-button visual-inspect" onClick={()=>{setSelectedScan(item.answer_sheet_id);setSelectedReviewItem(item);setScanZoom(3);}}>عرض الورقة ومراجعة الموضع</button>
             </article>;
           })}</div>}
           <div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه مهم</b><p>هذه الشاشة تحفظ نتائج OMR وقرارات المراجعين فقط. لا تنشئ درجات نهائية ولا تنشر نتائج للطلاب. يلزم التحقق من صورة المسح ومطابقة القراءة يدويًا قبل أي إجراء لاحق.</p></div></div>
