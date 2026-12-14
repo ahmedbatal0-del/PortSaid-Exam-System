@@ -1202,7 +1202,8 @@ def preview_answer_sheet_omr(
                 """SELECT sheet.id, sheet.exam_id, sheet.status, sheet.image_storage_key,
                           sheet.template_id, exam.faculty_id, exam.status AS exam_status,
                           exam.answer_sheet_template_id, template.id AS approved_template_id,
-                          template.reference_dpi, template.layout, template.layout_sha256,
+                          template.reference_dpi, template.page_width_mm, template.page_height_mm,
+                          template.layout, template.layout_sha256,
                           template.status AS template_status
                    FROM answer_sheets AS sheet
                    JOIN exams AS exam ON exam.id = sheet.exam_id
@@ -1229,7 +1230,7 @@ def preview_answer_sheet_omr(
             image_path = (storage_root / record["image_storage_key"]).resolve()
             if storage_root not in image_path.parents or not image_path.is_file():
                 raise HTTPException(status_code=404, detail="Stored answer-sheet image is unavailable")
-            validate_template_layout(record["layout"], Decimal(str(record["layout"].get("page", {}).get("width_mm"))), Decimal(str(record["layout"].get("page", {}).get("height_mm"))))
+            validate_template_layout(record["layout"], record["page_width_mm"], record["page_height_mm"])
             layout = record["layout"]
             dpi = int(record["reference_dpi"])
             exam_id = record["exam_id"]
