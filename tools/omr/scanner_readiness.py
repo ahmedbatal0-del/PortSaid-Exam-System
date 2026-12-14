@@ -146,7 +146,7 @@ def main() -> int:
     args = parser.parse_args()
     result = evaluate_readiness(load_json(args.benchmark), load_json(args.criteria))
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\\n",
+    args.out.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n",
                         encoding="utf-8")
     print(json.dumps({"overall_status": result["overall_status"],
                       "authorization": result["authorization"]},
