@@ -17,11 +17,9 @@ internal static class WiaAdfBatchAcquisition
     private const int WiaIpsDocumentHandlingSelect = 3088;
     private const int WiaIpsPages = 3096;
     private const int WiaFrontOnly = 0x00000020;
-    private const int WiaTransferMsgDeviceStatus = 5;
     private const int WiaTransferMsgEndOfTransfer = 3;
     private static readonly Guid BmpFormatId = new("B96B3CAB-0728-11D3-9D7B-0000F81EF32E");
     private static readonly Guid FeederCategory = new("FE131934-F84C-42AD-8DA4-6129CDDD7288");
-    private static readonly Guid WiaTransferIid = new("C39D6942-2F4E-4D04-92FE-4EF4D3A1DE5A");
 
     /// <summary>
     /// Returns null when the operator cancels device selection. Otherwise returns exactly
@@ -132,11 +130,6 @@ internal static class WiaAdfBatchAcquisition
             // Download has returned. Release our stream references before reopening
             // the completed BMP files for conversion.
             callback.CloseStreams();
-
-            if (callback.DeviceError is int deviceError && deviceError < 0)
-                throw new COMException(
-                    $"أبلغ تعريف الماسح عن خطأ أثناء التغذية. HRESULT: 0x{unchecked((uint)deviceError):X8}.",
-                    deviceError);
 
             if (!callback.TransferCompleted)
                 throw new InvalidOperationException("انتهى استدعاء WIA دون إشعار نهاية النقل.");
@@ -294,8 +287,6 @@ internal static class WiaAdfBatchAcquisition
         private readonly int _expectedPages;
         private readonly List<IStream> _streams = [];
         private readonly List<string> _pageFiles = [];
-        private int _lastPercent;
-
         public WiaTransferCallback(string destinationDirectory, int expectedPages)
         {
             _destinationDirectory = destinationDirectory;
@@ -304,20 +295,11 @@ internal static class WiaAdfBatchAcquisition
 
         public IReadOnlyList<string> PageFiles => _pageFiles;
         public bool TransferCompleted { get; private set; }
-        public int? DeviceError { get; private set; }
-
         public int TransferCallback(int flags, ref WiaTransferParams parameters)
         {
-            if (parameters.Message == WiaTransferMsgDeviceStatus && parameters.ErrorStatus < 0)
-            {
-                DeviceError = parameters.ErrorStatus;
-                return parameters.ErrorStatus;
-            }
-
             if (parameters.Message == WiaTransferMsgEndOfTransfer)
                 TransferCompleted = true;
 
-            _lastPercent = Math.Clamp(parameters.PercentComplete, 0, 100);
             return 0; // S_OK
         }
 
