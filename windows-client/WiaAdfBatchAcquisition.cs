@@ -19,7 +19,7 @@ internal static class WiaAdfBatchAcquisition
     private const int WiaFrontOnly = 0x00000020;
     private const int WiaTransferMsgDeviceStatus = 5;
     private const int WiaTransferMsgEndOfTransfer = 3;
-    private const string BmpFormatId = "{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}";
+    private static readonly Guid BmpFormatId = new("B96B3CAB-0728-11D3-9D7B-0000F81EF32E");
     private static readonly Guid FeederCategory = new("FE131934-F84C-42AD-8DA4-6129CDDD7288");
     private static readonly Guid WiaTransferIid = new("C39D6942-2F4E-4D04-92FE-4EF4D3A1DE5A");
 
@@ -101,7 +101,7 @@ internal static class WiaAdfBatchAcquisition
                 dynamic feederProperties = feederPropertiesObject;
                 SetWiaIntegerProperty(feederProperties, WiaIpsDocumentHandlingSelect, WiaFrontOnly);
                 SetWiaIntegerProperty(feederProperties, WiaIpsPages, expectedPages);
-                SetWiaStringProperty(feederProperties, WiaIpaFormat, BmpFormatId);
+                SetWiaGuidProperty(feederProperties, WiaIpaFormat, BmpFormatId);
             }
             finally
             {
@@ -128,6 +128,10 @@ internal static class WiaAdfBatchAcquisition
                 throw new COMException(
                     $"فشل نقل WIA متعدد الصفحات. HRESULT: 0x{unchecked((uint)transferHresult):X8}.",
                     transferHresult);
+
+            // Download has returned. Release our stream references before reopening
+            // the completed BMP files for conversion.
+            callback.CloseStreams();
 
             if (callback.DeviceError is int deviceError && deviceError < 0)
                 throw new COMException(
@@ -207,13 +211,14 @@ internal static class WiaAdfBatchAcquisition
         }
     }
 
-    private static void SetWiaStringProperty(dynamic properties, int propertyId, string value)
+    private static void SetWiaGuidProperty(dynamic properties, int propertyId, Guid value)
     {
         object? propertyObject = null;
         try
         {
             propertyObject = properties.Item(propertyId);
             dynamic property = propertyObject;
+            // WIA_IPA_FORMAT is VT_CLSID; pass a Guid value rather than a display string.
             property.Value = value;
         }
         catch (COMException ex)
@@ -340,12 +345,14 @@ internal static class WiaAdfBatchAcquisition
             return 0; // S_OK
         }
 
-        public void Dispose()
+        public void CloseStreams()
         {
             foreach (var stream in _streams)
                 ReleaseComObject(stream);
             _streams.Clear();
         }
+
+        public void Dispose() => CloseStreams();
 
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
         private static extern int SHCreateStreamOnFileEx(
