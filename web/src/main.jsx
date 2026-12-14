@@ -56,6 +56,14 @@ function App() {
   const [omrBusy, setOmrBusy] = useState(false);
   const [scannerReport, setScannerReport] = useState(null);
   const [scannerReportName, setScannerReportName] = useState('');
+  const [sessionExam, setSessionExam] = useState('');
+  const [scannerSessions, setScannerSessions] = useState([]);
+  const [scannerCode, setScannerCode] = useState('');
+  const [scannerModel, setScannerModel] = useState('');
+  const [scannerSourceDevice, setScannerSourceDevice] = useState('');
+  const [selectedSessionDetail, setSelectedSessionDetail] = useState(null);
+  const [sessionBusy, setSessionBusy] = useState(false);
+  const [intakeScanBatchId, setIntakeScanBatchId] = useState('');
 
   async function request(path, options = {}) {
     const response = await fetch(`${API}${path}`, {
@@ -256,6 +264,7 @@ function App() {
     if (!scanFile) { setNotice('اختر صورة ورقة الإجابة.'); return; }
     const form = new FormData();
     form.append('file', scanFile);
+    if (intakeScanBatchId) form.append('scan_batch_id', intakeScanBatchId);
     try {
       const result = await request(`/api/v1/exams/${intakeExam}/answer-sheets/intake`, {
         method: 'POST',
@@ -268,6 +277,58 @@ function App() {
     } catch (e) { setNotice(e.message); }
   }
 
+
+  async function loadScannerSessions(examId) {
+    setSessionExam(examId);
+    setScannerSessions([]);
+    setSelectedSessionDetail(null);
+    if (!examId) return;
+    setSessionBusy(true);
+    try {
+      const result = await request(`/api/v1/exams/${examId}/scan-sessions?limit=100`);
+      setScannerSessions(result.items || []);
+    } catch (e) { setNotice(e.message); }
+    finally { setSessionBusy(false); }
+  }
+
+  async function createScannerSession(event) {
+    event.preventDefault();
+    if (!sessionExam) return;
+    setSessionBusy(true);
+    try {
+      await request(`/api/v1/exams/${sessionExam}/scan-sessions`, {
+        method: 'POST',
+        body: JSON.stringify({
+          scanner_code: scannerCode.trim(),
+          scanner_model: scannerModel.trim(),
+          source_device: scannerSourceDevice.trim() || null
+        })
+      });
+      setScannerCode(''); setScannerModel(''); setScannerSourceDevice('');
+      await loadScannerSessions(sessionExam);
+      setNotice('تم فتح جلسة المسح وتسجيلها في سجل التدقيق.');
+    } catch (e) { setNotice(e.message); }
+    finally { setSessionBusy(false); }
+  }
+
+  async function completeScannerSession(sessionId) {
+    setSessionBusy(true);
+    try {
+      await request(`/api/v1/scan-sessions/${sessionId}/complete`, { method: 'POST' });
+      await loadScannerSessions(sessionExam);
+      setNotice('تم إنهاء جلسة المسح.');
+    } catch (e) { setNotice(e.message); }
+    finally { setSessionBusy(false); }
+  }
+
+  async function inspectScannerSession(sessionId) {
+    setSessionBusy(true);
+    try {
+      const result = await request(`/api/v1/scan-sessions/${sessionId}`);
+      setSelectedSessionDetail(result);
+    } catch (e) { setNotice(e.message); }
+    finally { setSessionBusy(false); }
+  }
 
   async function importScannerComparison(event) {
     const file = event.target.files?.[0];
@@ -336,6 +397,7 @@ function App() {
     ['students', 'إدارة الطلاب', Users],
     ['exams', 'إدارة الامتحانات', ClipboardList],
     ['scanning', 'المسح واستقبال الأوراق', FileSpreadsheet],
+    ['scanner-sessions', 'جلسات المسح', Activity],
     ['omr-review', 'مراجعة OMR', ClipboardCheck],
     ['scanner-comparison', 'مقارنة الماسحات', Activity],
     ['reports', 'التقارير والنتائج', Activity],
@@ -380,7 +442,8 @@ function App() {
           <section className="panel">
             <div className="panel-head"><div><h3>استقبال صورة الورقة</h3><p>ارفع صفحة ممسوحة تحتوي رمز QR الصادر للامتحان</p></div></div>
             <form className="form-grid" onSubmit={receiveAnswerSheet}>
-              <Field label="الامتحان"><select required value={intakeExam} onChange={event=>{setIntakeExam(event.target.value);setIntakeResult(null);}}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
+              <Field label="الامتحان"><select required value={intakeExam} onChange={event=>{setIntakeExam(event.target.value);setIntakeResult(null);setIntakeScanBatchId('');loadScannerSessions(event.target.value);}}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
+              <Field label="جلسة المسح (اختياري)"><select value={intakeScanBatchId} onChange={event=>setIntakeScanBatchId(event.target.value)} disabled={!intakeExam}><option value="">استقبال دون ربط بجلسة</option>{scannerSessions.filter(session=>session.status==='active').map(session=><option key={session.id} value={session.id}>{session.scanner_code} · {session.scanner_model}</option>)}</select></Field>
               <Field label="صورة الورقة (JPEG أو PNG)"><input required type="file" accept="image/jpeg,image/png" onChange={event=>setScanFile(event.target.files?.[0] || null)}/></Field>
               <button className="primary" disabled={!intakeExam || !scanFile}>رفع والتحقق</button>
             </form>
@@ -389,6 +452,41 @@ function App() {
           </section>
         </>}
 
+
+        {active === 'scanner-sessions' && <section className="panel">
+          <div className="panel-head"><div><h3>إدارة جلسات المسح الضوئي</h3><p>فتح جلسة مرتبطة بامتحان وماسح ومشغل، ومتابعة الصفحات المقبولة والمرفوضة والفاشلة.</p></div><span className="tag">تشغيل وتتبع</span></div>
+          <div className="form-grid">
+            <Field label="الامتحان"><select value={sessionExam} onChange={event=>loadScannerSessions(event.target.value)}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
+            <div className="field"><span>عدد الجلسات</span><strong>{scannerSessions.length}</strong></div>
+            <div className="field"><span>جلسات نشطة</span><strong>{scannerSessions.filter(session=>session.status==='active').length}</strong></div>
+          </div>
+          <form className="form-grid" onSubmit={createScannerSession}>
+            <Field label="كود الماسح"><input required minLength="2" maxLength="60" value={scannerCode} onChange={event=>setScannerCode(event.target.value)} placeholder="SCN-01"/></Field>
+            <Field label="طراز الماسح"><input required minLength="2" maxLength="160" value={scannerModel} onChange={event=>setScannerModel(event.target.value)} placeholder="اسم الشركة والطراز"/></Field>
+            <Field label="مصدر الجهاز أو موقعه (اختياري)"><input maxLength="150" value={scannerSourceDevice} onChange={event=>setScannerSourceDevice(event.target.value)} placeholder="مثال: معمل الكنترول 1"/></Field>
+            <button className="primary" disabled={!sessionExam || sessionBusy}>بدء جلسة المسح</button>
+          </form>
+          {sessionBusy && <div className="notice">جارٍ تنفيذ الطلب...</div>}
+          <DataTable headers={['كود الماسح','الطراز','المشغل','الحالة','إجمالي المحاولات','مقبولة','مرفوضة','فاشلة','بدء الجلسة','الإجراءات']} rows={scannerSessions.map(session=>[
+            session.scanner_code || '—', session.scanner_model || '—', session.operator_name || '—',
+            session.status==='active'?'نشطة':session.status==='completed'?'مكتملة':session.status,
+            session.total_pages, session.accepted_pages, session.rejected_pages, session.failed_pages,
+            session.started_at ? new Date(session.started_at).toLocaleString('ar-EG') : '—',
+            <div className="row-actions"><button className="text-button" onClick={()=>inspectScannerSession(session.id)}>التفاصيل</button>{session.status==='active' && <button className="primary small-button" disabled={sessionBusy} onClick={()=>completeScannerSession(session.id)}>إنهاء</button>}</div>
+          ])}/>
+          {selectedSessionDetail && <section className="omr-quality-panel">
+            <div className="panel-head"><div><h3>تفاصيل الجلسة</h3><p dir="ltr">{selectedSessionDetail.session.id}</p></div><button className="text-button" onClick={()=>setSelectedSessionDetail(null)}>إغلاق</button></div>
+            <div className="omr-quality-grid">
+              <div className="quality-metric"><small>إجمالي الصفحات</small><strong>{selectedSessionDetail.session.total_pages}</strong></div>
+              <div className="quality-metric"><small>مقبولة</small><strong>{selectedSessionDetail.session.accepted_pages}</strong></div>
+              <div className="quality-metric"><small>مرفوضة</small><strong>{selectedSessionDetail.session.rejected_pages}</strong></div>
+              <div className="quality-metric"><small>فاشلة</small><strong>{selectedSessionDetail.session.failed_pages}</strong></div>
+            </div>
+            <h3 className="subheading">الأوراق المرتبطة بالجلسة ({selectedSessionDetail.sheet_count})</h3>
+            <DataTable headers={['معرّف الورقة','الرقم التسلسلي','الحالة','وقت الاستلام']} rows={selectedSessionDetail.sheets.map(sheet=>[sheet.answer_sheet_id,sheet.form_serial,sheet.status,sheet.received_at?new Date(sheet.received_at).toLocaleString('ar-EG'):'—'])}/>
+          </section>}
+          <div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه تشغيلي</b><p>كود الماسح والطراز يُدخلان بواسطة المشغل حاليًا ولا يتم التحقق منهما تلقائيًا من تعريف Windows. العدادات تصف محاولات استقبال الصفحات وليست اعتمادًا لجودة الماسح.</p></div></div>
+        </section>}
         {active === 'omr-review' && <section className="panel">
           <div className="panel-head"><div><h3>تشغيل OMR والمراجعة البشرية</h3><p>اختر امتحانًا لعرض الأوراق المستلمة، وتشغيل القراءة، ومراجعة الحالات غير الواضحة.</p></div><button className="text-button" onClick={() => loadOmrWorkspace(omrExam)} disabled={!omrExam || omrBusy}>تحديث البيانات</button></div>
           <div className="form-grid">
