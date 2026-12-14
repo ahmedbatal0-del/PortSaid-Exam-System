@@ -780,3 +780,117 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
         "exam_id": str(exam_id),
         "image_sha256": upload.json()["image_sha256"],
     }
+
+
+def test_versioned_answer_sheet_template_is_approved_and_bound_to_issued_sheet(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.database_url", test_database_url)
+    faculty_code = f"TPL-{uuid.uuid4().hex[:10]}"
+    username = f"template-admin-{uuid.uuid4().hex}"
+    password = "synthetic-template-password"
+    student_code = f"TPL-STU-{uuid.uuid4().hex[:10]}"
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (faculty_code, "كلية قوالب اختبارية"),
+        ).fetchone()[0]
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (student_code, "طالب اختباري", faculty_id),
+        ).fetchone()[0]
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin')""",
+            (username, hash_password(password), "Template Test Admin"),
+        )
+
+    layout = {
+        "coordinate_system": "normalized",
+        "page": {"width_mm": 210.0, "height_mm": 297.0},
+        "fiducials": [
+            {"id": "tl", "roi": [0.02, 0.02, 0.03, 0.03]},
+            {"id": "tr", "roi": [0.95, 0.02, 0.03, 0.03]},
+            {"id": "bl", "roi": [0.02, 0.95, 0.03, 0.03]},
+            {"id": "br", "roi": [0.95, 0.95, 0.03, 0.03]},
+        ],
+        "identity": {"qr_roi": [0.80, 0.05, 0.15, 0.15]},
+        "questions": [
+            {"question_no": 1, "options": {
+                "A": [0.10, 0.30, 0.03, 0.03],
+                "B": [0.15, 0.30, 0.03, 0.03],
+                "C": [0.20, 0.30, 0.03, 0.03],
+                "D": [0.25, 0.30, 0.03, 0.03],
+            }},
+        ],
+    }
+
+    with TestClient(app) as client:
+        login = client.post("/api/v1/auth/token", data={"username": username, "password": password})
+        assert login.status_code == 200
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        created = client.post("/api/v1/answer-sheet-templates", headers=headers, json={
+            "template_code": "PSU-TEST-A4", "version": 1, "display_name": "Synthetic A4",
+            "page_width_mm": 210.0, "page_height_mm": 297.0, "orientation": "portrait",
+            "reference_dpi": 300, "layout": layout,
+        })
+        assert created.status_code == 201, created.text
+        template_id = created.json()["id"]
+        approved = client.post(f"/api/v1/answer-sheet-templates/{template_id}/approve", headers=headers)
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["status"] == "approved"
+
+        exam = client.post("/api/v1/exams", headers=headers, json={
+            "faculty_id": str(faculty_id), "course_code": "SYN-TPL",
+            "course_name": "Synthetic Course", "exam_title": "Template Binding Test",
+            "exam_date": "2026-12-14", "duration_minutes": 60, "total_marks": 1,
+            "question_count": 1, "answer_key": {"1": "A"},
+            "answer_sheet_template_id": template_id,
+        })
+        assert exam.status_code == 201, exam.text
+        exam_id = exam.json()["id"]
+
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute("UPDATE exams SET status = 'open' WHERE id = %s", (exam_id,))
+
+        issued = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers, json={"student_id": str(student_id)},
+        )
+        assert issued.status_code == 201, issued.text
+        sheet_id = issued.json()["answer_sheet_id"]
+
+    with psycopg.connect(test_database_url) as connection:
+        bound_template_id = connection.execute(
+            "SELECT template_id FROM answer_sheets WHERE id = %s", (sheet_id,)
+        ).fetchone()[0]
+    assert str(bound_template_id) == template_id
+
+
+def test_approved_answer_sheet_template_cannot_be_changed_or_deleted(test_database_url):
+    username = f"template-immutable-{uuid.uuid4().hex}"
+    with psycopg.connect(test_database_url) as connection:
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, "synthetic-hash", "Template Immutable Test"),
+        ).fetchone()[0]
+        template_id = connection.execute(
+            """INSERT INTO answer_sheet_templates
+               (template_code, version, display_name, page_width_mm, page_height_mm,
+                orientation, reference_dpi, layout, layout_sha256, status, created_by,
+                approved_by, approved_at)
+               VALUES (%s, 1, %s, 210, 297, 'portrait', 300, '{}'::jsonb, %s,
+                       'approved', %s, %s, NOW()) RETURNING id""",
+            (f"IMM-{uuid.uuid4().hex[:8]}", "Immutable test", "a" * 64, user_id, user_id),
+        ).fetchone()[0]
+
+    with pytest.raises(psycopg.errors.RaiseException):
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute(
+                "UPDATE answer_sheet_templates SET display_name = 'Changed' WHERE id = %s",
+                (template_id,),
+            )
+    with pytest.raises(psycopg.errors.RaiseException):
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute("DELETE FROM answer_sheet_templates WHERE id = %s", (template_id,))
