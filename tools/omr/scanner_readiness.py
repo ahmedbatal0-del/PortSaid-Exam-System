@@ -173,15 +173,18 @@ def evaluate_readiness(benchmark: dict, policy: dict | None) -> dict:
             "review_or_nonanswer_rate",
         }
         insufficient = metrics is None or any(
-            c["criterion"] in evidence_checks and (
-                c["observed"] is None
-                or (c["criterion"] == "all_manifest_sheets_have_metrics" and c["observed"] != 0)
-                or (c["criterion"] == "test_sheet_count" and c["observed"] < c["required"])
-                or (c["criterion"] == "scored_question_count" and c["observed"] < c["required"])
-                or (c["criterion"] == "registration_attempt_count"
-                    and c["observed"] < criteria["min_test_sheets"])
-                or (c["criterion"].startswith("stratum:")
-                    and c["observed"] < c["required"])
+            (
+                c["criterion"] in evidence_checks and (
+                    c["observed"] is None
+                    or (c["criterion"] == "all_manifest_sheets_have_metrics" and c["observed"] != 0)
+                    or (c["criterion"] == "test_sheet_count" and c["observed"] < c["required"])
+                    or (c["criterion"] == "scored_question_count" and c["observed"] < c["required"])
+                    or (c["criterion"] == "registration_attempt_count"
+                        and c["observed"] < criteria["min_test_sheets"])
+                )
+            ) or (
+                c["criterion"].startswith("stratum:")
+                and c["observed"] < c["required"]
             ) for c in checks
         )
         status = ("INSUFFICIENT_EVIDENCE" if insufficient else
