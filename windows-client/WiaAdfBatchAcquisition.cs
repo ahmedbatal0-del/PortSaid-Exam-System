@@ -13,7 +13,7 @@ internal static class WiaAdfBatchAcquisition
     private const int WiaIpaItemCategory = 412;
     private const int WiaIpsDocumentHandlingSelect = 3088;
     private const int WiaIpsPages = 3096;
-    private const int WiaFrontOnly = 0x00000001;
+    private const int WiaFrontOnly = 0x00000020;
     private const string PngFormatId = "{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}";
     private static readonly Guid FeederCategory = new("FE131934-F84C-42AD-8DA4-6129CDDD7288");
 
@@ -92,7 +92,7 @@ internal static class WiaAdfBatchAcquisition
             {
                 dynamic feederProperties = feederPropertiesObject;
                 // The selected WIA item is already the FEEDER item. In WIA 2.0 this
-                // property selects the side/mode; FRONT_ONLY is not the legacy FEEDER flag.
+                // property selects the side/mode; FRONT_ONLY is the WIA 2.0 front-side-only flag (0x20); the legacy FEEDER source flag is not used on this FEEDER item.
                 SetWiaProperty(feederProperties, WiaIpsDocumentHandlingSelect, WiaFrontOnly);
             }
             finally
