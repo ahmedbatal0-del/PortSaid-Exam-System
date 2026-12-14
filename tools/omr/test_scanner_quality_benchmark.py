@@ -108,6 +108,25 @@ class ScannerQualityBenchmarkTests(unittest.TestCase):
             self.assertEqual({row["pen_category"] for row in condition_rows},
                              {"blue_ballpoint"})
 
+    def test_manifest_denominator_includes_sheets_missing_metrics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, metrics, questions = (
+                root / "manifest.csv", root / "metrics.csv", root / "questions.csv"
+            )
+            write_csv(manifest, [
+                manifest_row("FIELD-001", "GROUP-001", split="TEST"),
+                manifest_row("FIELD-002", "GROUP-002", split="TEST"),
+            ], FIELDS)
+            write_csv(metrics, [metric_row("FIELD-001")], METRIC_FIELDS)
+            qrows = [question_row("FIELD-001"), question_row("FIELD-002")]
+            write_csv(questions, qrows, list(qrows[0]))
+            report = build_benchmark(manifest, metrics, questions, root / "out")
+            summary = report["by_scanner_and_split"]["SCN-01 | Scanner-X | TEST"]
+            self.assertEqual(summary["manifest_sheet_count"], 2)
+            self.assertEqual(summary["metrics_sheet_count"], 1)
+            self.assertEqual(summary["missing_metrics_sheet_count"], 1)
+
     def test_rejects_failed_registration_without_reason(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
