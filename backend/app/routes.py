@@ -1200,7 +1200,7 @@ def preview_answer_sheet_omr(
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """SELECT sheet.id, sheet.exam_id, sheet.status, sheet.image_storage_key,
-                          sheet.template_id, exam.faculty_id, exam.status AS exam_status,
+                          sheet.image_sha256, sheet.template_id, exam.faculty_id, exam.status AS exam_status,
                           exam.answer_sheet_template_id, template.id AS approved_template_id,
                           template.reference_dpi, template.page_width_mm, template.page_height_mm,
                           template.layout, template.layout_sha256,
@@ -1230,6 +1230,9 @@ def preview_answer_sheet_omr(
             image_path = (storage_root / record["image_storage_key"]).resolve()
             if storage_root not in image_path.parents or not image_path.is_file():
                 raise HTTPException(status_code=404, detail="Stored answer-sheet image is unavailable")
+            image_digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
+            if not record["image_sha256"] or not hmac.compare_digest(image_digest, record["image_sha256"].strip()):
+                raise HTTPException(status_code=409, detail="Stored answer-sheet image integrity check failed")
             validate_template_layout(record["layout"], record["page_width_mm"], record["page_height_mm"])
             layout = record["layout"]
             dpi = int(record["reference_dpi"])
