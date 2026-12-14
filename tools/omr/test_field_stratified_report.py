@@ -2,11 +2,18 @@ from pathlib import Path
 import csv
 import tempfile
 import unittest
+import json
+import sys
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
 
 try:
+    from . import field_stratified_report as report_module
     from .field_stratified_report import build_report
     from .validate_field_manifest import FIELDS
 except ImportError:
+    import field_stratified_report as report_module
     from field_stratified_report import build_report
     from validate_field_manifest import FIELDS
 
@@ -90,6 +97,28 @@ class FieldStratifiedReportTests(unittest.TestCase):
             confusion = report["overall_descriptive_only"]["option_confusion"]
             self.assertEqual(confusion, {"tp": 0, "fp": 0, "fn": 0, "tn": 0})
             self.assertEqual(report["overall_descriptive_only"]["review_reference_count"], 1)
+
+    def test_cli_prints_existing_overall_descriptive_key(self):
+        expected = {
+            "report_type": "FIELD_ONLY_STRATIFIED_VALIDATION",
+            "overall_descriptive_only": {"question_count": 0},
+            "by_split": {"CALIBRATION": {
+                "question_count": 0, "question_exact_match_rate": None
+            }},
+        }
+        argv = [
+            "field_stratified_report.py", "--questions", "questions.csv",
+            "--manifest", "manifest.csv", "--out", "out",
+            "--bootstrap-repetitions", "100",
+        ]
+        output = StringIO()
+        with patch.object(sys, "argv", argv), \
+             patch.object(report_module, "build_report", return_value=expected), \
+             redirect_stdout(output):
+            self.assertEqual(report_module.main(), 0)
+        rendered = json.loads(output.getvalue())
+        self.assertEqual(rendered["overall_descriptive_only"], {"question_count": 0})
+        self.assertIn("CALIBRATION", rendered["by_split"])
 
     def test_rejects_synthetic_rows(self):
         with tempfile.TemporaryDirectory() as directory:
