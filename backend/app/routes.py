@@ -1425,6 +1425,8 @@ def get_answer_sheet_scan(
         if not row:
             raise HTTPException(status_code=404, detail="Received scan not found")
         enforce_faculty_scope(user, row["faculty_id"])
+        if not row["image_storage_key"]:
+            raise HTTPException(status_code=404, detail="Stored scan is unavailable")
     root = Path(settings.answer_sheet_storage_dir).resolve()
     path = (root / row["image_storage_key"]).resolve()
     if root not in path.parents or not path.is_file():
@@ -1457,7 +1459,7 @@ def get_omr_review_queue(
                FROM omr_question_results qr
                JOIN omr_processing_runs r ON r.id=qr.run_id
                JOIN answer_sheets s ON s.id=r.answer_sheet_id
-               WHERE s.exam_id=%s AND (qr.result_status <> 'ANSWER' OR qr.reviewed_at IS NOT NULL)
+               WHERE s.exam_id=%s AND qr.result_status <> 'ANSWER' AND qr.reviewed_at IS NULL
                ORDER BY r.created_at, s.id, qr.question_number""",
             (exam_id,),
         )
