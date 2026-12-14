@@ -11,7 +11,7 @@ except ImportError:
     from validate_field_manifest import FIELDS
 
 
-def manifest_row(sheet, group, scanner="SCN-01", model="Scanner-X"):
+def manifest_row(sheet, group, scanner="SCN-01", model="Scanner-X", split="CALIBRATION"):
     return {
         "sheet_id": sheet, "group_split_key": group,
         "template_id": "PSU-OMR-A4", "template_version": "1",
@@ -20,7 +20,7 @@ def manifest_row(sheet, group, scanner="SCN-01", model="Scanner-X"):
         "compression": "lossless", "pen_category": "blue_ballpoint",
         "mark_condition": "clear_mark", "paper_condition": "clean",
         "orientation_condition": "normal", "dataset_type": "FIELD",
-        "split": "CALIBRATION",
+        "split": split,
     }
 
 
@@ -61,7 +61,7 @@ class ScannerQualityBenchmarkTests(unittest.TestCase):
             )
             write_csv(manifest, [
                 manifest_row("FIELD-001", "GROUP-001", "SCN-01", "Scanner-X"),
-                manifest_row("FIELD-002", "GROUP-002", "SCN-02", "Scanner-Y"),
+                manifest_row("FIELD-002", "GROUP-002", "SCN-02", "Scanner-Y", "TEST"),
             ], FIELDS)
             write_csv(metrics, [
                 metric_row("FIELD-001"),
@@ -73,6 +73,9 @@ class ScannerQualityBenchmarkTests(unittest.TestCase):
             self.assertEqual(report["report_type"], "FIELD_SCANNER_OPERATIONAL_BENCHMARK")
             self.assertEqual(len(report["by_scanner"]), 2)
             self.assertEqual(len(report["by_scanner_and_conditions"]), 2)
+            self.assertEqual(set(report["by_scanner_and_split"]), {
+                "SCN-01 | Scanner-X | CALIBRATION", "SCN-02 | Scanner-Y | TEST",
+            })
             self.assertEqual(report["condition_dimensions"], [
                 "scanner_code", "scanner_model", "dpi", "color_mode", "file_format",
                 "compression", "pen_category", "mark_condition", "paper_condition",
@@ -85,7 +88,12 @@ class ScannerQualityBenchmarkTests(unittest.TestCase):
             self.assertEqual(second["registration_failure_reasons"]["fiducial_not_found"], 1)
             self.assertTrue((root / "out" / "scanner_quality_benchmark.json").exists())
             self.assertTrue((root / "out" / "scanner_quality_benchmark.csv").exists())
-            condition_csv = root / "out" / "scanner_condition_benchmark.csv"
+            split_csv = root / "out" / "scanner_split_benchmark.csv"
+            self.assertTrue(split_csv.exists())
+            with split_csv.open("r", encoding="utf-8-sig", newline="") as stream:
+                split_rows = list(csv.DictReader(stream))
+            self.assertEqual({row["split"] for row in split_rows}, {"CALIBRATION", "TEST"})
+            condition_csv = root / "out" / "scanner_condition_benchmark.csv
             self.assertTrue(condition_csv.exists())
             with condition_csv.open("r", encoding="utf-8-sig", newline="") as stream:
                 condition_rows = list(csv.DictReader(stream))
