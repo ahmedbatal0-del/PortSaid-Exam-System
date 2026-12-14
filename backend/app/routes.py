@@ -3,6 +3,7 @@ import csv
 import hashlib
 import hmac
 import io
+import json
 import logging
 import os
 import secrets
@@ -25,6 +26,7 @@ from .config import settings
 from .schemas import (
     AnswerKeyUpdate,
     AnswerSheetIdentityCreate,
+    AnswerSheetTemplateCreate,
     ExamCreate,
     ExamStatusUpdate,
     FacultyCreate,
@@ -405,22 +407,150 @@ async def import_students(
         raise HTTPException(status_code=503, detail="Could not import students") from exc
 
 
+
+def validate_template_layout(layout: dict, page_width_mm: Decimal, page_height_mm: Decimal, question_count: int | None = None) -> None:
+    if layout.get("coordinate_system") != "normalized":
+        raise HTTPException(status_code=422, detail="Template coordinates must use normalized units")
+    page = layout.get("page")
+    if not isinstance(page, dict):
+        raise HTTPException(status_code=422, detail="Template layout must define page dimensions")
+    try:
+        dimensions_match = Decimal(str(page.get("width_mm"))) == page_width_mm and Decimal(str(page.get("height_mm"))) == page_height_mm
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Invalid layout page dimensions") from exc
+    if not dimensions_match:
+        raise HTTPException(status_code=422, detail="Layout page dimensions must match template dimensions")
+
+    def valid_roi(roi):
+        return isinstance(roi, list) and len(roi) == 4 and all(isinstance(v, (int, float)) for v in roi) and all(0 <= v <= 1 for v in roi) and roi[2] > 0 and roi[3] > 0 and roi[0] + roi[2] <= 1 and roi[1] + roi[3] <= 1
+
+    fiducials = layout.get("fiducials")
+    if not isinstance(fiducials, list) or len(fiducials) < 4:
+        raise HTTPException(status_code=422, detail="At least four fiducial regions are required")
+    ids = set()
+    for marker in fiducials:
+        if not isinstance(marker, dict) or not isinstance(marker.get("id"), str) or not valid_roi(marker.get("roi")):
+            raise HTTPException(status_code=422, detail="Each fiducial requires a unique id and normalized ROI")
+        if marker["id"] in ids:
+            raise HTTPException(status_code=422, detail="Fiducial IDs must be unique")
+        ids.add(marker["id"])
+    identity = layout.get("identity")
+    if not isinstance(identity, dict) or not valid_roi(identity.get("qr_roi")):
+        raise HTTPException(status_code=422, detail="A normalized QR identity ROI is required")
+    questions = layout.get("questions")
+    if not isinstance(questions, list) or not questions:
+        raise HTTPException(status_code=422, detail="Template must define question ROIs")
+    numbers = []
+    for question in questions:
+        if not isinstance(question, dict) or not isinstance(question.get("question_no"), int):
+            raise HTTPException(status_code=422, detail="Each question requires an integer question_no")
+        numbers.append(question["question_no"])
+        options = question.get("options")
+        if not isinstance(options, dict) or len(options) < 2:
+            raise HTTPException(status_code=422, detail="Each question requires at least two answer options")
+        for option, roi in options.items():
+            if not isinstance(option, str) or not option or not valid_roi(roi):
+                raise HTTPException(status_code=422, detail="Each answer option requires a valid normalized ROI")
+    if sorted(numbers) != list(range(1, len(questions) + 1)):
+        raise HTTPException(status_code=422, detail="Question numbers must be sequential starting at 1")
+    if question_count is not None and len(questions) != question_count:
+        raise HTTPException(status_code=422, detail="Template question count does not match the exam")
+
+
+@router.post("/answer-sheet-templates", status_code=201)
+def create_answer_sheet_template(payload: AnswerSheetTemplateCreate, user=Depends(require_roles("super_admin", "university_admin"))):
+    validate_template_layout(payload.layout, payload.page_width_mm, payload.page_height_mm)
+    canonical = json.dumps(payload.layout, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO answer_sheet_templates
+                   (template_code, version, display_name, page_width_mm, page_height_mm, orientation, reference_dpi, layout, layout_sha256, created_by)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   RETURNING id, template_code, version, display_name, page_width_mm, page_height_mm, orientation, reference_dpi, layout_sha256, status, created_at""",
+                (payload.template_code, payload.version, payload.display_name, payload.page_width_mm, payload.page_height_mm, payload.orientation, payload.reference_dpi, Jsonb(payload.layout), digest, user["id"]),
+            )
+            record = cur.fetchone()
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, 'answer_sheet_template.created', 'answer_sheet_template', %s, %s)""",
+                (user["id"], record["id"], Jsonb({"template_code": payload.template_code, "version": payload.version, "layout_sha256": digest})),
+            )
+            return record
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(status_code=409, detail="Template code and version already exist") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not create answer-sheet template") from exc
+
+
+@router.get("/answer-sheet-templates")
+def list_answer_sheet_templates(status: str | None = Query(default=None, pattern="^(draft|approved)$"), limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0), user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer"))):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, template_code, version, display_name, page_width_mm, page_height_mm, orientation, reference_dpi, layout_sha256, status, approved_at, created_at
+                   FROM answer_sheet_templates WHERE (%s IS NULL OR status = %s)
+                   ORDER BY template_code, version DESC LIMIT %s OFFSET %s""",
+                (status, status, limit, offset),
+            )
+            return cur.fetchall()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not list answer-sheet templates") from exc
+
+
+@router.post("/answer-sheet-templates/{template_id}/approve")
+def approve_answer_sheet_template(template_id: UUID, user=Depends(require_roles("super_admin", "university_admin"))):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT id, template_code, version, page_width_mm, page_height_mm, layout FROM answer_sheet_templates WHERE id = %s FOR UPDATE", (template_id,))
+            template = cur.fetchone()
+            if not template:
+                raise HTTPException(status_code=404, detail="Template not found")
+            validate_template_layout(template["layout"], template["page_width_mm"], template["page_height_mm"])
+            cur.execute(
+                """UPDATE answer_sheet_templates SET status = 'approved', approved_by = %s, approved_at = NOW()
+                   WHERE id = %s AND status = 'draft'
+                   RETURNING id, template_code, version, display_name, layout_sha256, status, approved_by, approved_at""",
+                (user["id"], template_id),
+            )
+            approved = cur.fetchone()
+            if not approved:
+                raise HTTPException(status_code=409, detail="Only a draft template can be approved")
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, 'answer_sheet_template.approved', 'answer_sheet_template', %s, %s)""",
+                (user["id"], template_id, Jsonb({"template_code": template["template_code"], "version": template["version"]})),
+            )
+            return approved
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not approve answer-sheet template") from exc
+
+
 @router.post("/exams", status_code=201)
 def create_exam(payload: ExamCreate, user=Depends(require_roles("super_admin", "university_admin", "faculty_admin"))):
     enforce_faculty_scope(user, payload.faculty_id)
     validate_answer_key(payload.answer_key, payload.question_count)
     try:
         with connect() as conn, conn.cursor() as cur:
+            if payload.answer_sheet_template_id:
+                cur.execute("SELECT layout, page_width_mm, page_height_mm FROM answer_sheet_templates WHERE id = %s AND status = 'approved'", (payload.answer_sheet_template_id,))
+                template = cur.fetchone()
+                if not template:
+                    raise HTTPException(status_code=422, detail="Exam requires an approved answer-sheet template")
+                validate_template_layout(template["layout"], template["page_width_mm"], template["page_height_mm"], payload.question_count)
             cur.execute(
                 """INSERT INTO exams
                    (faculty_id, course_code, course_name, exam_title, exam_date,
-                    duration_minutes, total_marks, question_count, answer_key)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    duration_minutes, total_marks, question_count, answer_key, answer_sheet_template_id)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                    RETURNING id, faculty_id, course_code, course_name, exam_title,
-                             exam_date, duration_minutes, total_marks, question_count, status, created_at""",
+                             exam_date, duration_minutes, total_marks, question_count, answer_sheet_template_id, status, created_at""",
                 (payload.faculty_id, payload.course_code, payload.course_name, payload.exam_title,
                  payload.exam_date, payload.duration_minutes, payload.total_marks,
-                 payload.question_count, Jsonb(payload.answer_key)),
+                 payload.question_count, Jsonb(payload.answer_key), payload.answer_sheet_template_id),
             )
             record = cur.fetchone()
             cur.execute(
@@ -429,6 +559,8 @@ def create_exam(payload: ExamCreate, user=Depends(require_roles("super_admin", "
                 (user["id"], "exam.created", "exam", record["id"], Jsonb({"exam_title": record["exam_title"], "faculty_id": str(record["faculty_id"])})),
             )
             return record
+    except HTTPException:
+        raise
     except Exception as exc:
         if "foreign key" in str(exc).lower():
             raise HTTPException(status_code=422, detail="Unknown faculty")
@@ -670,7 +802,7 @@ def issue_answer_sheet_identity(
     try:
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
-                "SELECT id, faculty_id, status FROM exams WHERE id = %s FOR UPDATE",
+                "SELECT id, faculty_id, status, answer_sheet_template_id FROM exams WHERE id = %s FOR UPDATE",
                 (exam_id,),
             )
             exam = cur.fetchone()
@@ -716,17 +848,18 @@ def issue_answer_sheet_identity(
             if existing_sheet:
                 cur.execute(
                     """UPDATE answer_sheets
-                       SET identity_token_hash = %s, form_serial = %s
+                       SET identity_token_hash = %s, form_serial = %s,
+                           template_id = COALESCE(template_id, %s)
                        WHERE id = %s""",
-                    (token_hash, str(sheet_id), sheet_id),
+                    (token_hash, str(sheet_id), exam["answer_sheet_template_id"], sheet_id),
                 )
             else:
                 cur.execute(
                     """INSERT INTO answer_sheets
                            (id, exam_id, student_id, form_serial, status,
-                            identity_token_hash)
-                       VALUES (%s, %s, %s, %s, 'issued', %s)""",
-                    (sheet_id, exam_id, payload.student_id, str(sheet_id), token_hash),
+                            identity_token_hash, template_id)
+                       VALUES (%s, %s, %s, %s, 'issued', %s, %s)""",
+                    (sheet_id, exam_id, payload.student_id, str(sheet_id), token_hash, exam["answer_sheet_template_id"]),
                 )
 
             cur.execute(
