@@ -1521,6 +1521,23 @@ def create_persistent_omr_run(
                 or record["template_id"] != record["approved_template_id"]
                 or record["answer_sheet_template_id"] != record["template_id"]):
                 raise HTTPException(status_code=409, detail="Approved template binding mismatch")
+            # The answer-sheet row is locked above, so concurrent OMR requests for
+            # this sheet serialize here. Never create a second run while the latest
+            # run is still processing or awaiting human review.
+            cur.execute(
+                """SELECT id, processing_status
+                   FROM omr_processing_runs
+                   WHERE answer_sheet_id=%s
+                   ORDER BY started_at DESC, created_at DESC
+                   LIMIT 1""",
+                (sheet_id,),
+            )
+            latest_run = cur.fetchone()
+            if latest_run and latest_run["processing_status"] in ("running", "review_required"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="The latest OMR run is still processing or awaiting human review",
+                )
             canonical = json.dumps(record["layout"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
             layout_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
             if not hmac.compare_digest(layout_hash, record["layout_sha256"].strip()):
@@ -1749,7 +1766,14 @@ def get_omr_review_queue(
             raise HTTPException(status_code=404, detail="Exam not found")
         enforce_faculty_scope(user, exam["faculty_id"])
         cur.execute(
-            """SELECT qr.id AS question_result_id, qr.run_id, r.answer_sheet_id,
+            """WITH latest_runs AS (
+                   SELECT DISTINCT ON (r.answer_sheet_id) r.id
+                   FROM omr_processing_runs r
+                   JOIN answer_sheets sheet ON sheet.id=r.answer_sheet_id
+                   WHERE sheet.exam_id=%s
+                   ORDER BY r.answer_sheet_id, r.started_at DESC, r.created_at DESC
+               )
+               SELECT qr.id AS question_result_id, qr.run_id, r.answer_sheet_id,
                       qr.question_number, qr.predicted_answer, qr.confidence,
                       qr.result_status, qr.review_reason, qr.reviewed_answer,
                       qr.reviewed_by, qr.reviewed_at, qr.review_note,
@@ -1772,9 +1796,11 @@ def get_omr_review_queue(
                    LIMIT 1
                ) ev ON TRUE
                LEFT JOIN users reviewer ON reviewer.id=ev.reviewer_id
-               WHERE s.exam_id=%s AND qr.result_status <> 'ANSWER'
+               WHERE s.exam_id=%s
+                 AND r.id IN (SELECT id FROM latest_runs)
+                 AND qr.result_status <> 'ANSWER'
                ORDER BY r.created_at, s.id, qr.question_number""",
-            (exam_id,),
+            (exam_id, exam_id),
         )
         rows = cur.fetchall()
     pending_count = sum(1 for row in rows if row["reviewed_at"] is None)
