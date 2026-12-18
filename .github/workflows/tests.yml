@@ -3,7 +3,7 @@ name: Tests
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, phase-10-windows-scanner-client]
 
 jobs:
   python:
@@ -86,3 +86,26 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+
+  windows-client:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Restore Windows client
+        run: dotnet restore windows-client/PortSaid.ScannerClient.csproj
+      - name: Build Windows client
+        run: dotnet build windows-client/PortSaid.ScannerClient.csproj --configuration Release --no-restore
+      - name: Test scan batch upload policy
+        run: dotnet run --project windows-client-tests/PortSaid.ScannerClient.Tests.csproj --configuration Release
+      - name: Publish portable Windows x64 client
+        run: dotnet publish windows-client/PortSaid.ScannerClient.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o windows-client/publish
+      - name: Upload Windows client package
+        uses: actions/upload-artifact@v4
+        with:
+          name: portsaid-windows-scanner-client-win-x64
+          path: windows-client/publish/
+          if-no-files-found: error
+          retention-days: 14
