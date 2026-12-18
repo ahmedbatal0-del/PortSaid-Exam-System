@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main, phase-10-windows-scanner-client]
+  workflow_dispatch:
 
 jobs:
   python:
@@ -68,13 +69,17 @@ jobs:
           python -m tools.omr.stress_comparison_report \
             --input reports/omr/synthetic-mixed/paper-artifact-stress/paper_artifact_stress.csv \
             --output reports/omr/synthetic-mixed/stress-comparison
+      # Preserve test coverage on every PR/push, but store bulky reports only
+      # for an explicit manual run or a push to main.
       - name: Upload synthetic OMR validation and diagnostics
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         uses: actions/upload-artifact@v4
         with:
           name: omr-synthetic-validation
           path: reports/omr/synthetic-mixed/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
+
   web:
     runs-on: ubuntu-latest
     steps:
@@ -103,9 +108,10 @@ jobs:
       - name: Publish portable Windows x64 client
         run: dotnet publish windows-client/PortSaid.ScannerClient.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o windows-client/publish
       - name: Upload Windows client package
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         uses: actions/upload-artifact@v4
         with:
           name: portsaid-windows-scanner-client-win-x64
           path: windows-client/publish/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
