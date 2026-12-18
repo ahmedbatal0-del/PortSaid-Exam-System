@@ -1,0 +1,2 @@
+sheet_id,group_split_key,template_id,template_version,scanner_code,scanner_model,dpi,color_mode,file_format,compression,pen_category,mark_condition,paper_condition,orientation_condition,dataset_type,split
+FIELD-ANON-0001,GROUP-ANON-0001,PSU-OMR-A4,1,SCN-01,MODEL-TO-BE-RECORDED,300,grayscale,PNG,lossless,blue_ballpoint,clear_mark,clean,normal,FIELD,CALIBRATION

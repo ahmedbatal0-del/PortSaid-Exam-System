@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../windows-client/ScanBatchUploadPolicy.cs" Link="ScanBatchUploadPolicy.cs" />
+    <Compile Include="../windows-client/StaThreadRunner.cs" Link="StaThreadRunner.cs" />
+    <Compile Include="../windows-client/WiaBmpFileValidation.cs" Link="WiaBmpFileValidation.cs" />
+    <Compile Include="../windows-client/WiaProgressReporter.cs" Link="WiaProgressReporter.cs" />
+    <Compile Include="../windows-client/WiaErrorMessages.cs" Link="WiaErrorMessages.cs" />
+  </ItemGroup>
+</Project>

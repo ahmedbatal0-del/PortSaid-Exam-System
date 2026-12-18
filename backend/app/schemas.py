@@ -51,6 +51,18 @@ class ExamStatusUpdate(BaseModel):
     status: Literal["approved", "open", "closed"]
 
 
+
+class ScannerSessionCreate(BaseModel):
+    scanner_code: str = Field(min_length=2, max_length=60, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    scanner_model: str = Field(min_length=2, max_length=160)
+    source_device: str | None = Field(default=None, max_length=150)
+
+
+class OMRReviewDecision(BaseModel):
+    decision: Literal["accepted", "corrected", "marked_blank"]
+    answer: str | None = Field(default=None, max_length=10)
+    note: str | None = Field(default=None, max_length=1000)
+
 class ManualGradeCreate(BaseModel):
     student_id: UUID
     answers: dict[str, str | None] = Field(min_length=1)

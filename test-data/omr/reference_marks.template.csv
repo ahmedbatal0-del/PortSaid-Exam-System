@@ -1,0 +1,2 @@
+sheet_id,question_no,reference_status,reference_answer,reference_marked_options,option_labels,dataset_type,split
+SYN-001,1,ANSWER,A,A,A;B;C;D,SYNTHETIC,TEST

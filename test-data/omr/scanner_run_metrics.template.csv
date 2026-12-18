@@ -1,0 +1,2 @@
+sheet_id,capture_status,registration_status,registration_failure_reason,processing_ms,output_image_width,output_image_height,detected_fiducials
+FIELD-ANON-0001,RECEIVED,SUCCESS,,420,2480,3508,4

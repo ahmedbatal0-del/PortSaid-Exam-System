@@ -41,6 +41,18 @@ class ClassificationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             classify_scores({"A": 0.5}, mark_ratio_min=1.2)
 
+    def test_marked_options_are_preserved_for_validation(self):
+        layout = {"questions": [{"question_no": 1, "options": {
+            "A": [0.0, 0.0, 0.5, 1.0], "B": [0.5, 0.0, 0.5, 1.0]}}]}
+        with TemporaryDirectory() as tmp:
+            image_path = Path(tmp) / "scan.png"
+            cv2.imwrite(str(image_path), np.full((120, 120), 255, dtype=np.uint8))
+            with patch("engine.roi_ink_ratio", side_effect=[0.45, 0.02]):
+                rows = analyze_image(image_path, layout, "SYN-MARK")
+        self.assertEqual(rows[0]["status"], "ANSWER")
+        self.assertEqual(rows[0]["predicted_answer"], "A")
+        self.assertEqual(rows[0]["marked_options"], "A")
+
     def test_registration_failure_sends_every_question_to_review(self):
         layout = {"questions": [{"question_no": 1, "options": {"A": [0.1, 0.1, 0.1, 0.1]}}]}
         with TemporaryDirectory() as tmp:

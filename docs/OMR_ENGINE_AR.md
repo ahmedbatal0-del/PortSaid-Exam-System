@@ -24,6 +24,16 @@ python tools/omr/engine.py --image path/to/scan.png --layout path/to/layout.json
 - يعيد النتائج كمعاينة فقط؛ لا يحفظ درجات أو يغيّر حالة الورقة أو ينشر نتيجة. أي حالة غير ANSWER تستلزم مراجعة بشرية.
 - تم تضمين `tools/omr` في صورة Docker الخاصة بالـAPI واختبار قابلية استيراد المحرك كحزمة Python.
 
+## أداة مقارنة عتبات المعايرة
+
+أضيفت أداة `tools/omr/calibrate_thresholds.py` لمقارنة شبكات من `dark_pixel_threshold` و`mark_ratio_min` و`min_margin` على صور FIELD المحاذاة مسبقًا، باستخدام المرجع البشري المستقل ومجموعة CALIBRATION فقط. راجع `docs/OMR_THRESHOLD_CALIBRATION_AR.md` لصيغ المدخلات وطريقة التشغيل.
+
+- تتحقق الأداة من manifest وتمنع استخدام بيانات SYNTHETIC أو أوراق TEST.
+- تشترط قالبًا واحدًا وإصدارًا واحدًا وصورًا محاذاة مسبقًا.
+- تقارن مسار الصورة الأصلية grayscale بمسار CLAHE التجريبي (clipLimit=2.0 وtileGridSize=(8,8))، وتعرض مقاييس السؤال والاختيار ومعدل إحالة كل الحالات غير ANSWER إلى المراجعة.
+- لا تختار عتبة نهائية تلقائيًا ولا تعدل إعدادات محرك OMR.
+- لا تفتح صور TEST ولا تحسب أداءها؛ يجب تقييم مرشح ثابت لاحقًا على TEST غير المستخدمة في الضبط.
+
 ## ما الذي لا يفعله بعد؟
 - لا يحفظ مخرجات OMR أو قرارات المراجع في قاعدة البيانات، ولا ينشئ مسار اعتماد/نشر للدرجات.
 - لا يعاير العتبات تلقائيًا ولا يضمن أن قيمة confidence احتمال إحصائي.
@@ -41,7 +51,7 @@ python tools/omr/engine.py --image path/to/scan.png --layout path/to/layout.json
 ## التشغيل
 ```bash
 python tools/omr/engine.py --image path/to/aligned_scan.png --layout path/to/layout.json --sheet-id SYN-001 --out reports/omr/predictions.csv
-python tools/omr/evaluate.py --key test-data/omr/answer_key.csv --predictions reports/omr/predictions.csv --out reports/omr/evaluation
+python tools/omr/validate.py --reference path/to/reference_marks.csv --predictions reports/omr/predictions.csv --out reports/omr/validation
 ```
 
 اختبارات منطق التصنيف:
