@@ -2,6 +2,7 @@ import base64
 import io
 import os
 import uuid
+from pathlib import Path
 from decimal import Decimal
 
 import psycopg
@@ -732,10 +733,11 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
         scan_buffer = io.BytesIO()
         paper.save(scan_buffer, format="PNG")
         scan = scan_buffer.getvalue()
+        # Authorization must run before QR decoding, even for malformed uploads.
         forbidden_upload = client.post(
             f"/api/v1/exams/{exam_id}/answer-sheets/intake",
             headers=scoped_headers,
-            files={"file": ("scan.png", scan, "image/png")},
+            files={"file": ("malformed.png", b"not an image", "image/png")},
         )
         assert forbidden_upload.status_code == 403
         assert list(tmp_path.rglob("*")) == []
@@ -894,3 +896,398 @@ def test_approved_answer_sheet_template_cannot_be_changed_or_deleted(test_databa
     with pytest.raises(psycopg.errors.RaiseException):
         with psycopg.connect(test_database_url) as connection:
             connection.execute("DELETE FROM answer_sheet_templates WHERE id = %s", (template_id,))
+
+
+def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
+    test_database_url, monkeypatch, tmp_path
+):
+    import hashlib
+    import json
+
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.answer_sheet_storage_dir", tmp_path)
+
+    faculty_code = f"OMR-{uuid.uuid4().hex[:10]}"
+    username = f"omr-review-{uuid.uuid4().hex}"
+    password = "synthetic-omr-review-password"
+    student_code = f"OMR-STU-{uuid.uuid4().hex[:10]}"
+    scan_bytes = b"synthetic OMR scan bytes for integration test"
+    scan_name = f"{uuid.uuid4().hex}.png"
+    (tmp_path / scan_name).write_bytes(scan_bytes)
+
+    layout = {
+        "coordinate_system": "normalized",
+        "page": {"width_mm": 210.0, "height_mm": 297.0},
+        "fiducials": [
+            {"id": "tl", "roi": [0.01, 0.01, 0.025, 0.025]},
+            {"id": "tr", "roi": [0.965, 0.01, 0.025, 0.025]},
+            {"id": "bl", "roi": [0.01, 0.965, 0.025, 0.025]},
+            {"id": "br", "roi": [0.965, 0.965, 0.025, 0.025]},
+        ],
+        "identity": {"qr_roi": [0.80, 0.05, 0.12, 0.12]},
+        "questions": [
+            {"question_no": number, "options": {
+                "A": [0.10, 0.20 + number * 0.08, 0.025, 0.025],
+                "B": [0.15, 0.20 + number * 0.08, 0.025, 0.025],
+                "C": [0.20, 0.20 + number * 0.08, 0.025, 0.025],
+            }} for number in range(1, 4)
+        ],
+    }
+    layout_hash = hashlib.sha256(
+        json.dumps(layout, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    image_hash = hashlib.sha256(scan_bytes).hexdigest()
+
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (faculty_code, "كلية اختبار OMR"),
+        ).fetchone()[0]
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (student_code, "طالب اصطناعي لاختبار OMR", faculty_id),
+        ).fetchone()[0]
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, hash_password(password), "Synthetic OMR Reviewer"),
+        ).fetchone()[0]
+        template_id = connection.execute(
+            """INSERT INTO answer_sheet_templates
+               (template_code, version, display_name, page_width_mm, page_height_mm,
+                orientation, reference_dpi, layout, layout_sha256, status,
+                created_by, approved_by, approved_at)
+               VALUES (%s, 1, %s, 210, 297, 'portrait', 300, %s, %s, 'approved',
+                       %s, %s, NOW()) RETURNING id""",
+            (f"OMR-TPL-{uuid.uuid4().hex[:8]}", "Synthetic OMR template",
+             psycopg.types.json.Jsonb(layout), layout_hash, user_id, user_id),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+               (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                total_marks, question_count, answer_key, answer_sheet_template_id, status)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 3, 3, %s, %s, 'open')
+               RETURNING id""",
+            (faculty_id, "Synthetic OMR course", "Synthetic OMR workflow",
+             psycopg.types.json.Jsonb({"1": "A", "2": "B", "3": "C"}), template_id),
+        ).fetchone()[0]
+        sheet_id = connection.execute(
+            """INSERT INTO answer_sheets
+               (exam_id, student_id, image_storage_key, image_sha256, template_id,
+                status, identity_verified_at, received_at)
+               VALUES (%s, %s, %s, %s, %s, 'received', NOW(), NOW())
+               RETURNING id""",
+            (exam_id, student_id, scan_name, image_hash, template_id),
+        ).fetchone()[0]
+
+    def fake_analyze_image(*args, **kwargs):
+        registered_out = kwargs.get("registered_out")
+        if registered_out is not None:
+            Path(registered_out).write_bytes(b"synthetic registered preview")
+        return [
+            {"question_no": 1, "predicted_answer": "A", "confidence": 0.99,
+             "status": "ANSWER", "review_reason": None},
+            {"question_no": 2, "predicted_answer": None, "confidence": 0.51,
+             "status": "MULTIPLE", "review_reason": "multiple_marks"},
+            {"question_no": 3, "predicted_answer": None, "confidence": 0.12,
+             "status": "BLANK", "review_reason": "no_mark"},
+        ]
+
+    monkeypatch.setattr("backend.app.routes.analyze_image", fake_analyze_image)
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        registered_preview = client.get(
+            f"/api/v1/answer-sheets/{sheet_id}/registered-scan", headers=headers
+        )
+        assert registered_preview.status_code == 200, registered_preview.text
+        assert registered_preview.headers["content-type"].startswith("image/png")
+        assert registered_preview.content == b"synthetic registered preview"
+
+        run_response = client.post(
+            f"/api/v1/answer-sheets/{sheet_id}/omr-runs", headers=headers
+        )
+        assert run_response.status_code == 201, run_response.text
+        run_data = run_response.json()
+        assert run_data["processing_status"] == "review_required"
+        assert run_data["question_count"] == 3
+        assert run_data["persisted"] is True
+        assert run_data["grades_created"] is False
+        run_id = run_data["run_id"]
+
+        queue = client.get(
+            f"/api/v1/exams/{exam_id}/omr-review-queue", headers=headers
+        )
+        assert queue.status_code == 200, queue.text
+        assert [item["question_number"] for item in queue.json()["items"]] == [2, 3]
+
+        with psycopg.connect(test_database_url) as connection:
+            answer_result_id = connection.execute(
+                """SELECT id FROM omr_question_results
+                   WHERE run_id=%s AND question_number=1""", (run_id,)
+            ).fetchone()[0]
+            multiple_result_id = connection.execute(
+                """SELECT id FROM omr_question_results
+                   WHERE run_id=%s AND question_number=2""", (run_id,)
+            ).fetchone()[0]
+            blank_result_id = connection.execute(
+                """SELECT id FROM omr_question_results
+                   WHERE run_id=%s AND question_number=3""", (run_id,)
+            ).fetchone()[0]
+
+        accepted = client.post(
+            f"/api/v1/omr-question-results/{answer_result_id}/review",
+            headers=headers, json={"decision": "accepted", "note": "clear mark"},
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["reviewed_answer"] == "A"
+
+        invalid = client.post(
+            f"/api/v1/omr-question-results/{multiple_result_id}/review",
+            headers=headers, json={"decision": "corrected", "answer": "Z"},
+        )
+        assert invalid.status_code == 422
+
+        corrected = client.post(
+            f"/api/v1/omr-question-results/{multiple_result_id}/review",
+            headers=headers, json={"decision": "corrected", "answer": "C",
+                                   "note": "human visual verification"},
+        )
+        assert corrected.status_code == 200, corrected.text
+        corrected_again = client.post(
+            f"/api/v1/omr-question-results/{multiple_result_id}/review",
+            headers=headers, json={"decision": "corrected", "answer": "B",
+                                   "note": "second reviewer correction"},
+        )
+        assert corrected_again.status_code == 200, corrected_again.text
+
+        marked_blank = client.post(
+            f"/api/v1/omr-question-results/{blank_result_id}/review",
+            headers=headers, json={"decision": "marked_blank", "note": "confirmed blank"},
+        )
+        assert marked_blank.status_code == 200, marked_blank.text
+        assert marked_blank.json()["reviewed_answer"] is None
+
+        metrics_response = client.get(
+            f"/api/v1/exams/{exam_id}/omr-quality-summary", headers=headers
+        )
+        assert metrics_response.status_code == 200, metrics_response.text
+        metrics = metrics_response.json()["metrics"]
+        assert metrics["total_questions"] == 3
+        assert metrics["machine_answer_count"] == 1
+        assert metrics["pending_review_count"] == 0
+        assert metrics["reviewed_count"] == 3
+        assert metrics["accepted_count"] == 1
+        assert metrics["corrected_count"] == 1
+        assert metrics["marked_blank_count"] == 1
+        assert metrics["changed_count"] == 1
+        assert metrics["unchanged_count"] == 2
+        assert metrics["reviewed_agreement_rate"] == 0.6667
+        assert "ليست قياسًا معتمدًا" in metrics["interpretation_note"]
+
+        final_queue = client.get(
+            f"/api/v1/exams/{exam_id}/omr-review-queue", headers=headers
+        )
+        assert final_queue.status_code == 200
+        assert final_queue.json()["count"] == 0
+        assert final_queue.json()["pending_count"] == 0
+        assert final_queue.json()["reviewed_count"] == 2
+        assert final_queue.json()["total_flagged_count"] == 2
+        history_by_question = {
+            item["question_number"]: item for item in final_queue.json()["items"]
+        }
+        assert history_by_question[2]["reviewed_answer"] == "B"
+        assert history_by_question[2]["last_review_decision"] == "corrected"
+        assert history_by_question[2]["last_previous_answer"] == "C"
+        assert history_by_question[2]["last_new_answer"] == "B"
+        assert history_by_question[3]["reviewed_answer"] == ""
+        assert history_by_question[3]["last_review_decision"] == "marked_blank"
+
+        received = client.get(
+            f"/api/v1/exams/{exam_id}/received-answer-sheets", headers=headers
+        )
+        assert received.status_code == 200, received.text
+        assert received.json()["items"][0]["received_at"] is not None
+
+    with psycopg.connect(test_database_url) as connection:
+        run_status = connection.execute(
+            "SELECT processing_status FROM omr_processing_runs WHERE id=%s",
+            (run_id,),
+        ).fetchone()[0]
+        results = connection.execute(
+            """SELECT question_number, reviewed_answer, reviewed_by, reviewed_at, review_note
+               FROM omr_question_results WHERE run_id=%s ORDER BY question_number""",
+            (run_id,),
+        ).fetchall()
+        events = connection.execute(
+            """SELECT previous_answer, new_answer, decision, note
+               FROM omr_review_events WHERE question_result_id=%s ORDER BY id""",
+            (multiple_result_id,),
+        ).fetchall()
+        grades = connection.execute(
+            "SELECT COUNT(*) FROM exam_results WHERE exam_id=%s", (exam_id,)
+        ).fetchone()[0]
+
+    assert run_status == "completed"
+    assert results[0][1] == "A" and results[0][2] == user_id and results[0][3] is not None
+    assert results[1][1] == "B" and results[1][2] == user_id and results[1][3] is not None
+    assert results[1][4] == "second reviewer correction"
+    assert results[2][1] == "" and results[2][2] == user_id and results[2][3] is not None
+    assert events == [
+        (None, "C", "corrected", "human visual verification"),
+        ("C", "B", "corrected", "second reviewer correction"),
+    ]
+    assert grades == 0
+
+
+
+def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_url, monkeypatch, tmp_path):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.answer_sheet_storage_dir", tmp_path)
+    faculty_code = f"SCAN-{uuid.uuid4().hex[:10]}"
+    username = f"scanner-admin-{uuid.uuid4().hex}"
+    password = "synthetic-scanner-session-password"
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (faculty_code, "كلية اختبار جلسات المسح"),
+        ).fetchone()[0]
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"SCN-STU-{uuid.uuid4().hex[:10]}", "Synthetic Scanner Student", faculty_id),
+        ).fetchone()[0]
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, hash_password(password), "Scanner Session Test Admin"),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+               (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                total_marks, question_count, status)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 20, 20, 'open')
+               RETURNING id""",
+            (faculty_id, "Synthetic scanner course", "Synthetic scanner session exam"),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": username, "password": password},
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        created = client.post(
+            f"/api/v1/exams/{exam_id}/scan-sessions",
+            headers=headers,
+            json={
+                "scanner_code": "SCN-TEST-01",
+                "scanner_model": "Synthetic Scanner Model",
+                "source_device": "Lab station A",
+            },
+        )
+        assert created.status_code == 201, created.text
+        session = created.json()
+        assert session["status"] == "active"
+        assert session["scanner_code"] == "SCN-TEST-01"
+        assert session["scanner_model"] == "Synthetic Scanner Model"
+        assert session["total_pages"] == 0
+        assert session["accepted_pages"] == 0
+        assert session["rejected_pages"] == 0
+        assert session["failed_pages"] == 0
+        session_id = session["id"]
+
+        listed = client.get(
+            f"/api/v1/exams/{exam_id}/scan-sessions", headers=headers
+        )
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["count"] == 1
+        assert listed.json()["items"][0]["id"] == session_id
+
+        issued = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers,
+            json={"student_id": str(student_id)},
+        )
+        assert issued.status_code == 201, issued.text
+        qr_code = Image.open(
+            io.BytesIO(base64.b64decode(issued.json()["qr_code_png_base64"]))
+        ).convert("RGB")
+        paper = Image.new("RGB", (1200, 1600), "white")
+        paper.paste(qr_code, (80, 80))
+        scan_buffer = io.BytesIO()
+        paper.save(scan_buffer, format="PNG")
+        scan = scan_buffer.getvalue()
+
+        accepted_upload = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            data={"scan_batch_id": session_id},
+            files={"file": ("session-scan.png", scan, "image/png")},
+        )
+        assert accepted_upload.status_code == 201, accepted_upload.text
+        assert accepted_upload.json()["status"] == "received"
+
+        duplicate_upload = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            data={"scan_batch_id": session_id},
+            files={"file": ("duplicate-scan.png", scan, "image/png")},
+        )
+        assert duplicate_upload.status_code == 409
+
+        details = client.get(
+            f"/api/v1/scan-sessions/{session_id}", headers=headers
+        )
+        assert details.status_code == 200, details.text
+        assert details.json()["session"]["operator_id"] == str(user_id)
+        assert details.json()["sheet_count"] == 1
+        assert details.json()["session"]["total_pages"] == 2
+        assert details.json()["session"]["accepted_pages"] == 1
+        assert details.json()["session"]["rejected_pages"] == 1
+        assert details.json()["sheets"][0]["answer_sheet_id"] == issued.json()["answer_sheet_id"]
+
+        completed = client.post(
+            f"/api/v1/scan-sessions/{session_id}/complete", headers=headers
+        )
+        assert completed.status_code == 200, completed.text
+        assert completed.json()["status"] == "completed"
+        assert completed.json()["completed_at"] is not None
+
+        repeated = client.post(
+            f"/api/v1/scan-sessions/{session_id}/complete", headers=headers
+        )
+        assert repeated.status_code == 409
+
+    with psycopg.connect(test_database_url) as connection:
+        stored = connection.execute(
+            """SELECT status, scanner_code, scanner_model, total_pages,
+                      accepted_pages, rejected_pages, failed_pages, completed_at
+               FROM scan_batches WHERE id = %s""",
+            (session_id,),
+        ).fetchone()
+        audit_actions = connection.execute(
+            """SELECT action FROM audit_logs
+               WHERE entity_type = 'scan_batch' AND entity_id = %s
+               ORDER BY created_at""",
+            (session_id,),
+        ).fetchall()
+    assert stored == (
+        "completed", "SCN-TEST-01", "Synthetic Scanner Model",
+        2, 1, 1, 0, stored[-1],
+    )
+    assert stored[-1] is not None
+    assert [row[0] for row in audit_actions] == [
+        "scanner_session.started", "scanner_session.completed"
+    ]

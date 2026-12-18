@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, BookOpenCheck, Building2, ClipboardList, FileSpreadsheet, GraduationCap, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck, Users, Wifi, WifiOff } from 'lucide-react';
+import { Activity, BookOpenCheck, Building2, ClipboardCheck, ClipboardList, FileSpreadsheet, GraduationCap, LayoutDashboard, RefreshCw, Search, Settings, ShieldCheck, Users, Wifi, WifiOff } from 'lucide-react';
 import './style.css';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -44,6 +44,26 @@ function App() {
   const [intakeExam, setIntakeExam] = useState('');
   const [scanFile, setScanFile] = useState(null);
   const [intakeResult, setIntakeResult] = useState(null);
+  const [omrExam, setOmrExam] = useState('');
+  const [receivedSheets, setReceivedSheets] = useState([]);
+  const [reviewQueue, setReviewQueue] = useState([]);
+  const [omrMetrics, setOmrMetrics] = useState(null);
+  const [selectedScan, setSelectedScan] = useState('');
+  const [selectedReviewItem, setSelectedReviewItem] = useState(null);
+  const [scanPreviewUrl, setScanPreviewUrl] = useState('');
+  const [scanZoom, setScanZoom] = useState(1);
+  const [reviewChoices, setReviewChoices] = useState({});
+  const [omrBusy, setOmrBusy] = useState(false);
+  const [scannerReport, setScannerReport] = useState(null);
+  const [scannerReportName, setScannerReportName] = useState('');
+  const [sessionExam, setSessionExam] = useState('');
+  const [scannerSessions, setScannerSessions] = useState([]);
+  const [scannerCode, setScannerCode] = useState('');
+  const [scannerModel, setScannerModel] = useState('');
+  const [scannerSourceDevice, setScannerSourceDevice] = useState('');
+  const [selectedSessionDetail, setSelectedSessionDetail] = useState(null);
+  const [sessionBusy, setSessionBusy] = useState(false);
+  const [intakeScanBatchId, setIntakeScanBatchId] = useState('');
 
   async function request(path, options = {}) {
     const response = await fetch(`${API}${path}`, {
@@ -96,6 +116,17 @@ function App() {
   }
 
   useEffect(() => { if (token) refresh(); }, [token]);
+
+  useEffect(() => {
+    if (!selectedScan || !token) { setScanPreviewUrl(''); return; }
+    let objectUrl = '';
+    let cancelled = false;
+    fetch(`${API}/api/v1/answer-sheets/${selectedScan}/${selectedReviewItem ? 'registered-scan' : 'scan'}`, { headers: { Authorization: 'Bearer ' + token } })
+      .then(response => { if (!response.ok) throw new Error('تعذر تحميل صورة الورقة'); return response.blob(); })
+      .then(blob => { if (!cancelled) { objectUrl = URL.createObjectURL(blob); setScanPreviewUrl(objectUrl); } })
+      .catch(error => { if (!cancelled) setNotice(error.message); });
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [selectedScan, token, selectedReviewItem?.question_result_id]);
 
   async function addFaculty(event) {
     event.preventDefault();
@@ -233,6 +264,7 @@ function App() {
     if (!scanFile) { setNotice('اختر صورة ورقة الإجابة.'); return; }
     const form = new FormData();
     form.append('file', scanFile);
+    if (intakeScanBatchId) form.append('scan_batch_id', intakeScanBatchId);
     try {
       const result = await request(`/api/v1/exams/${intakeExam}/answer-sheets/intake`, {
         method: 'POST',
@@ -245,16 +277,147 @@ function App() {
     } catch (e) { setNotice(e.message); }
   }
 
+
+  async function loadScannerSessions(examId) {
+    setSessionExam(examId);
+    setScannerSessions([]);
+    setSelectedSessionDetail(null);
+    if (!examId) return;
+    setSessionBusy(true);
+    try {
+      const result = await request(`/api/v1/exams/${examId}/scan-sessions?limit=100`);
+      setScannerSessions(result.items || []);
+    } catch (e) { setNotice(e.message); }
+    finally { setSessionBusy(false); }
+  }
+
+  async function createScannerSession(event) {
+    event.preventDefault();
+    if (!sessionExam) return;
+    setSessionBusy(true);
+    try {
+      await request(`/api/v1/exams/${sessionExam}/scan-sessions`, {
+        method: 'POST',
+        body: JSON.stringify({
+          scanner_code: scannerCode.trim(),
+          scanner_model: scannerModel.trim(),
+          source_device: scannerSourceDevice.trim() || null
+        })
+      });
+      setScannerCode(''); setScannerModel(''); setScannerSourceDevice('');
+      await loadScannerSessions(sessionExam);
+      setNotice('تم فتح جلسة المسح وتسجيلها في سجل التدقيق.');
+    } catch (e) { setNotice(e.message); }
+    finally { setSessionBusy(false); }
+  }
+
+  async function completeScannerSession(sessionId) {
+    setSessionBusy(true);
+    try {
+      await request(`/api/v1/scan-sessions/${sessionId}/complete`, { method: 'POST' });
+      await loadScannerSessions(sessionExam);
+      setNotice('تم إنهاء جلسة المسح.');
+    } catch (e) { setNotice(e.message); }
+    finally { setSessionBusy(false); }
+  }
+
+  async function inspectScannerSession(sessionId) {
+    setSessionBusy(true);
+    try {
+      const result = await request(`/api/v1/scan-sessions/${sessionId}`);
+      setSelectedSessionDetail(result);
+    } catch (e) { setNotice(e.message); }
+    finally { setSessionBusy(false); }
+  }
+
+  async function importScannerComparison(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (parsed.report_type !== 'FIELD_OMR_SCANNER_COMPARISON' || parsed.dataset_type !== 'FIELD' || !Array.isArray(parsed.scanner_comparison) || !parsed.coverage) {
+        throw new Error('الملف ليس تقرير مقارنة ماسحات ميدانيًا معتمد البنية.');
+      }
+      setScannerReport(parsed);
+      setScannerReportName(file.name);
+      setNotice(parsed.evidence_status === 'NO_FIELD_EVIDENCE'
+        ? 'تم تحميل التقرير، لكنه لا يحتوي على سجلات أداء ميدانية. لن تظهر مقارنة أداء.'
+        : 'تم تحميل تقرير المقارنة الميداني محليًا للعرض.');
+    } catch (error) {
+      setScannerReport(null);
+      setScannerReportName('');
+      setNotice(error instanceof SyntaxError ? 'ملف JSON غير صالح.' : error.message);
+    } finally {
+      event.target.value = '';
+    }
+  }
+
+  async function loadOmrWorkspace(examId) {
+    setOmrExam(examId);
+    setReceivedSheets([]); setReviewQueue([]); setOmrMetrics(null); setSelectedScan(''); setSelectedReviewItem(null); setScanPreviewUrl('');
+    if (!examId) return;
+    setOmrBusy(true);
+    try {
+      const [sheets, queue, quality] = await Promise.all([
+        request(`/api/v1/exams/${examId}/received-answer-sheets`),
+        request(`/api/v1/exams/${examId}/omr-review-queue`),
+        request(`/api/v1/exams/${examId}/omr-quality-summary`)
+      ]);
+      setReceivedSheets(sheets.items || []);
+      setReviewQueue(queue.items || []);
+      setOmrMetrics(quality.metrics || null);
+    } catch (e) { setNotice(e.message); }
+    finally { setOmrBusy(false); }
+  }
+
+  async function runOmr(sheetId) {
+    setOmrBusy(true);
+    try {
+      const result = await request(`/api/v1/answer-sheets/${sheetId}/omr-runs`, { method: 'POST' });
+      setNotice(`تم تشغيل OMR وحفظ ${result.question_count} سؤال. ${result.requires_human_review ? 'توجد أسئلة تحتاج مراجعة بشرية.' : 'لم تظهر حالات مراجعة آلية.'}`);
+      await loadOmrWorkspace(omrExam);
+    } catch (e) { setNotice(e.message); }
+    finally { setOmrBusy(false); }
+  }
+
+  async function submitOmrReview(item) {
+    const choice = reviewChoices[item.question_result_id] || { decision: '', answer: '', note: '' };
+    if (!choice.decision) {
+      setNotice('اختر قرار المراجعة أولًا قبل الحفظ.');
+      return;
+    }
+    if (choice.decision === 'corrected' && !String(choice.answer || '').trim()) {
+      setNotice('أدخل الإجابة الصحيحة قبل حفظ التصحيح اليدوي.');
+      return;
+    }
+    if (choice.decision === 'accepted' && (item.result_status !== 'ANSWER' || !item.predicted_answer)) {
+      setNotice('لا يمكن اعتماد قراءة آلية غير واضحة.');
+      return;
+    }
+    try {
+      await request(`/api/v1/omr-question-results/${item.question_result_id}/review`, {
+        method: 'POST', body: JSON.stringify({ decision: choice.decision, answer: choice.decision === 'corrected' ? choice.answer.trim().toUpperCase() : null, note: choice.note || null })
+      });
+      setNotice('تم حفظ قرار المراجعة وسجل التدقيق.');
+      await loadOmrWorkspace(omrExam);
+    } catch (e) { setNotice(e.message); }
+  }
+
   const menu = [
     ['overview', 'لوحة المعلومات', LayoutDashboard],
     ['faculties', 'إدارة الكليات', Building2],
     ['students', 'إدارة الطلاب', Users],
     ['exams', 'إدارة الامتحانات', ClipboardList],
-    ['scanning', 'المسح والتصحيح', FileSpreadsheet],
+    ['scanning', 'المسح واستقبال الأوراق', FileSpreadsheet],
+    ['scanner-sessions', 'جلسات المسح', Activity],
+    ['omr-review', 'مراجعة OMR', ClipboardCheck],
+    ['scanner-comparison', 'مقارنة الماسحات', Activity],
     ['reports', 'التقارير والنتائج', Activity],
     ['settings', 'الإعدادات', Settings]
   ];
   const title = menu.find(x => x[0] === active)?.[1] || 'لوحة المعلومات';
+  const pendingReviewQueue = reviewQueue.filter(item => !item.reviewed_at);
+  const reviewedHistory = reviewQueue.filter(item => item.reviewed_at);
 
   if (!token) return <div className="login-screen"><form className="login-card" onSubmit={login}><div className="login-logo"><BookOpenCheck size={30}/></div><h1>نظام التصحيح الإلكتروني</h1><p>جامعة بورسعيد</p>{loginError && <div className="notice">{loginError}</div>}<label className="field">اسم المستخدم<input required value={loginUser} onChange={e=>setLoginUser(e.target.value)}/></label><label className="field">كلمة المرور<input required type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)}/></label><button className="primary">تسجيل الدخول</button></form></div>;
 
@@ -291,7 +454,8 @@ function App() {
           <section className="panel">
             <div className="panel-head"><div><h3>استقبال صورة الورقة</h3><p>ارفع صفحة ممسوحة تحتوي رمز QR الصادر للامتحان</p></div></div>
             <form className="form-grid" onSubmit={receiveAnswerSheet}>
-              <Field label="الامتحان"><select required value={intakeExam} onChange={event=>{setIntakeExam(event.target.value);setIntakeResult(null);}}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
+              <Field label="الامتحان"><select required value={intakeExam} onChange={event=>{setIntakeExam(event.target.value);setIntakeResult(null);setIntakeScanBatchId('');loadScannerSessions(event.target.value);}}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
+              <Field label="جلسة المسح (اختياري)"><select value={intakeScanBatchId} onChange={event=>setIntakeScanBatchId(event.target.value)} disabled={!intakeExam}><option value="">استقبال دون ربط بجلسة</option>{scannerSessions.filter(session=>session.status==='active').map(session=><option key={session.id} value={session.id}>{session.scanner_code} · {session.scanner_model}</option>)}</select></Field>
               <Field label="صورة الورقة (JPEG أو PNG)"><input required type="file" accept="image/jpeg,image/png" onChange={event=>setScanFile(event.target.files?.[0] || null)}/></Field>
               <button className="primary" disabled={!intakeExam || !scanFile}>رفع والتحقق</button>
             </form>
@@ -299,6 +463,141 @@ function App() {
             <div className="security-note"><ShieldCheck size={20}/><div><b>حدود المسار</b><p>التحقق يربط رمز الورقة بالطالب والامتحان فقط؛ لا يثبت هوية حاملها ولا يقرأ الإجابات أو يصححها. لا تستخدم صورًا أو سجلات طلاب حقيقية.</p></div></div>
           </section>
         </>}
+
+
+        {active === 'scanner-sessions' && <section className="panel">
+          <div className="panel-head"><div><h3>إدارة جلسات المسح الضوئي</h3><p>فتح جلسة مرتبطة بامتحان وماسح ومشغل، ومتابعة الصفحات المقبولة والمرفوضة والفاشلة.</p></div><span className="tag">تشغيل وتتبع</span></div>
+          <div className="form-grid">
+            <Field label="الامتحان"><select value={sessionExam} onChange={event=>loadScannerSessions(event.target.value)}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
+            <div className="field"><span>عدد الجلسات</span><strong>{scannerSessions.length}</strong></div>
+            <div className="field"><span>جلسات نشطة</span><strong>{scannerSessions.filter(session=>session.status==='active').length}</strong></div>
+          </div>
+          <form className="form-grid" onSubmit={createScannerSession}>
+            <Field label="كود الماسح"><input required minLength="2" maxLength="60" value={scannerCode} onChange={event=>setScannerCode(event.target.value)} placeholder="SCN-01"/></Field>
+            <Field label="طراز الماسح"><input required minLength="2" maxLength="160" value={scannerModel} onChange={event=>setScannerModel(event.target.value)} placeholder="اسم الشركة والطراز"/></Field>
+            <Field label="مصدر الجهاز أو موقعه (اختياري)"><input maxLength="150" value={scannerSourceDevice} onChange={event=>setScannerSourceDevice(event.target.value)} placeholder="مثال: معمل الكنترول 1"/></Field>
+            <button className="primary" disabled={!sessionExam || sessionBusy}>بدء جلسة المسح</button>
+          </form>
+          {sessionBusy && <div className="notice">جارٍ تنفيذ الطلب...</div>}
+          <DataTable headers={['كود الماسح','الطراز','المشغل','الحالة','إجمالي المحاولات','مقبولة','مرفوضة','فاشلة','بدء الجلسة','الإجراءات']} rows={scannerSessions.map(session=>[
+            session.scanner_code || '—', session.scanner_model || '—', session.operator_name || '—',
+            session.status==='active'?'نشطة':session.status==='completed'?'مكتملة':session.status,
+            session.total_pages, session.accepted_pages, session.rejected_pages, session.failed_pages,
+            session.started_at ? new Date(session.started_at).toLocaleString('ar-EG') : '—',
+            <div className="row-actions"><button className="text-button" onClick={()=>inspectScannerSession(session.id)}>التفاصيل</button>{session.status==='active' && <button className="primary small-button" disabled={sessionBusy} onClick={()=>completeScannerSession(session.id)}>إنهاء</button>}</div>
+          ])}/>
+          {selectedSessionDetail && <section className="omr-quality-panel">
+            <div className="panel-head"><div><h3>تفاصيل الجلسة</h3><p dir="ltr">{selectedSessionDetail.session.id}</p></div><button className="text-button" onClick={()=>setSelectedSessionDetail(null)}>إغلاق</button></div>
+            <div className="omr-quality-grid">
+              <div className="quality-metric"><small>إجمالي الصفحات</small><strong>{selectedSessionDetail.session.total_pages}</strong></div>
+              <div className="quality-metric"><small>مقبولة</small><strong>{selectedSessionDetail.session.accepted_pages}</strong></div>
+              <div className="quality-metric"><small>مرفوضة</small><strong>{selectedSessionDetail.session.rejected_pages}</strong></div>
+              <div className="quality-metric"><small>فاشلة</small><strong>{selectedSessionDetail.session.failed_pages}</strong></div>
+            </div>
+            <h3 className="subheading">الأوراق المرتبطة بالجلسة ({selectedSessionDetail.sheet_count})</h3>
+            <DataTable headers={['معرّف الورقة','الرقم التسلسلي','الحالة','وقت الاستلام']} rows={selectedSessionDetail.sheets.map(sheet=>[sheet.answer_sheet_id,sheet.form_serial,sheet.status,sheet.received_at?new Date(sheet.received_at).toLocaleString('ar-EG'):'—'])}/>
+          </section>}
+          <div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه تشغيلي</b><p>كود الماسح والطراز يُدخلان بواسطة المشغل حاليًا ولا يتم التحقق منهما تلقائيًا من تعريف Windows. العدادات تصف محاولات استقبال الصفحات وليست اعتمادًا لجودة الماسح.</p></div></div>
+        </section>}
+        {active === 'omr-review' && <section className="panel">
+          <div className="panel-head"><div><h3>تشغيل OMR والمراجعة البشرية</h3><p>اختر امتحانًا لعرض الأوراق المستلمة، وتشغيل القراءة، ومراجعة الحالات غير الواضحة.</p></div><button className="text-button" onClick={() => loadOmrWorkspace(omrExam)} disabled={!omrExam || omrBusy}>تحديث البيانات</button></div>
+          <div className="form-grid">
+            <Field label="الامتحان"><select value={omrExam} onChange={e=>loadOmrWorkspace(e.target.value)}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
+            <div className="field"><span>الأوراق المستلمة</span><strong>{receivedSheets.length}</strong></div>
+            <div className="field"><span>بانتظار المراجعة</span><strong>{pendingReviewQueue.length}</strong></div><div className="field"><span>تمت مراجعتها</span><strong>{reviewedHistory.length}</strong></div>
+          </div>
+          {omrMetrics && <section className="omr-quality-panel">
+            <div className="panel-head"><div><h3>مؤشرات جودة سير التصحيح</h3><p>ملخص أحدث تشغيل لكل ورقة مستلمة، مع فصل القراءة الآلية عن قرارات المراجعين.</p></div><span className="tag">مؤشرات وصفية</span></div>
+            <div className="omr-quality-grid">
+              <div className="quality-metric"><small>إجمالي الأسئلة المعالجة</small><strong>{omrMetrics.total_questions}</strong></div>
+              <div className="quality-metric"><small>قراءة آلية واضحة</small><strong>{omrMetrics.machine_answer_count}</strong></div>
+              <div className="quality-metric"><small>بانتظار المراجعة</small><strong>{omrMetrics.pending_review_count}</strong></div>
+              <div className="quality-metric"><small>تمت مراجعتها</small><strong>{omrMetrics.reviewed_count}</strong></div>
+              <div className="quality-metric"><small>تصحيح يدوي</small><strong>{omrMetrics.corrected_count}</strong></div>
+              <div className="quality-metric"><small>تأكيد إجابة فارغة</small><strong>{omrMetrics.marked_blank_count}</strong></div>
+              <div className="quality-metric"><small>تغيرت عن قراءة المحرك</small><strong>{omrMetrics.changed_count}</strong></div>
+              <div className="quality-metric"><small>لم تتغير بعد المراجعة</small><strong>{omrMetrics.unchanged_count}</strong></div>
+              <div className="quality-metric"><small>فارغ آليًا</small><strong>{omrMetrics.blank_count}</strong></div>
+              <div className="quality-metric"><small>اختيارات متعددة آليًا</small><strong>{omrMetrics.multiple_count}</strong></div>
+              <div className="quality-metric"><small>مراجعة إضافية آلية</small><strong>{omrMetrics.review_count}</strong></div>
+              <div className="quality-metric"><small>اتفاق القراءة بعد المراجعة</small><strong>{omrMetrics.reviewed_agreement_rate===null?'—':(Number(omrMetrics.reviewed_agreement_rate)*100).toFixed(1)+'%'}</strong></div>
+            </div>
+            <p className="quality-caveat">{omrMetrics.interpretation_note} متوسط الثقة المعروض من المحرك: {omrMetrics.mean_engine_confidence===null?'غير متاح':Number(omrMetrics.mean_engine_confidence).toFixed(3)}، وهو غير معاير ميدانيًا.</p>
+          </section>}
+          {omrBusy && <div className="notice">جارٍ تنفيذ الطلب...</div>}
+          <h3 className="subheading">الأوراق المتاحة للتشغيل</h3>
+          <DataTable headers={['الطالب','الرقم الجامعي','آخر تشغيل','الإجراء']} rows={receivedSheets.map(sheet=>[
+            sheet.full_name, sheet.student_code, sheet.latest_run_status || 'لم تُعالج',
+            <div className="row-actions"><button className="text-button" onClick={()=>setSelectedScan(sheet.answer_sheet_id)}>عرض الصورة</button><button className="primary small-button" disabled={omrBusy || ['running','review_required'].includes(sheet.latest_run_status)} onClick={()=>runOmr(sheet.answer_sheet_id)}>{sheet.latest_run_status==='review_required'?'بانتظار المراجعة':sheet.latest_run_status==='running'?'جارٍ التشغيل':'تشغيل OMR'}</button></div>
+          ])}/>
+          {selectedScan && <div className="scan-preview"><div className="panel-head"><div><h3>المراجعة البصرية للصورة بعد تصحيح المنظور</h3><p dir="ltr">{selectedScan}</p>{selectedReviewItem && <p>السؤال {selectedReviewItem.question_number} · القراءة الآلية: {selectedReviewItem.predicted_answer || 'غير واضحة'} · الثقة: {(Number(selectedReviewItem.confidence || 0)*100).toFixed(1)}%</p>}</div><button className="text-button" onClick={()=>{setSelectedScan('');setSelectedReviewItem(null);setScanZoom(1);}}>إغلاق</button></div>{scanPreviewUrl ? <><div className="scan-zoom-toolbar"><span>تكبير موضع السؤال</span><button type="button" className="text-button" onClick={()=>setScanZoom(v=>Math.max(1,Number((v-0.5).toFixed(1))))} disabled={scanZoom<=1}>−</button><strong>{scanZoom.toFixed(1)}×</strong><button type="button" className="text-button" onClick={()=>setScanZoom(v=>Math.min(5,Number((v+0.5).toFixed(1))))} disabled={scanZoom>=5}>+</button><button type="button" className="text-button" onClick={()=>setScanZoom(1)}>عرض كامل</button><input aria-label="مستوى تكبير الصورة" type="range" min="1" max="5" step="0.5" value={scanZoom} onChange={e=>setScanZoom(Number(e.target.value))}/></div><div className="scan-image-stage">{(()=>{const q=(selectedReviewItem?.template_layout?.questions || []).find(x=>Number(x.question_no)===Number(selectedReviewItem?.question_number));const rois=Object.values(q?.options || {});const center=rois.length?[(Math.min(...rois.map(r=>r[0]))+Math.max(...rois.map(r=>r[0]+r[2])))/2,(Math.min(...rois.map(r=>r[1]))+Math.max(...rois.map(r=>r[1]+r[3])))/2]:[0.5,0.5];return <div className="scan-zoom-layer" style={{'--scan-zoom':scanZoom,'--scan-origin':(center[0]*100)+'% '+(center[1]*100)+'%'}}><img src={scanPreviewUrl} alt="صورة ورقة الإجابة الممسوحة"/>{selectedReviewItem && (q ? <div className="roi-overlay" aria-label="مناطق اختيارات السؤال">{Object.entries(q.options || {}).map(([option,roi])=><div key={option} className={'roi-marker '+(option===selectedReviewItem.predicted_answer?'roi-predicted':'')} style={{left:(roi[0]*100)+'%',top:(roi[1]*100)+'%',width:(roi[2]*100)+'%',height:(roi[3]*100)+'%'}}><span>{option}</span></div>)}</div> : <p className="roi-warning">لم تتوفر إحداثيات السؤال في القالب لهذه النتيجة.</p>)}</div>;})()}</div></> : <p>جارٍ تحميل الصورة...</p>}<p className="scan-legend"><span className="legend-box"/> مناطق الاختيارات المحددة من القالب <span className="legend-box predicted"/> الاختيار الذي قرأه المحرك</p></div>}
+          <h3 className="subheading">الأسئلة التي تحتاج مراجعة بشرية ({pendingReviewQueue.length})</h3>
+          {pendingReviewQueue.length===0 ? <div className="empty-state compact"><p>لا توجد أسئلة معلقة للمراجعة في هذا الامتحان.</p></div> : <div className="review-list">{pendingReviewQueue.map(item=>{
+            const choice=reviewChoices[item.question_result_id] || {decision:'',answer:'',note:''};
+            return <article className="review-card" key={item.question_result_id}>
+              <div className="review-meta"><b>السؤال {item.question_number}</b><span className={'status-pill '+item.result_status.toLowerCase()}>{item.result_status}</span><small>درجة ثقة المحرك: {Number(item.confidence).toFixed(3)}</small></div>
+              <p>قراءة المحرك: <b>{item.predicted_answer || 'لا توجد قراءة واضحة'}</b></p>
+              {item.review_reason && <p className="review-reason">{item.review_reason}</p>}
+              <button className="text-button visual-inspect" onClick={()=>{setSelectedScan(item.answer_sheet_id);setSelectedReviewItem(item);setScanZoom(3);}}>فحص موضع الإجابة على الصورة</button>
+              <div className="review-controls">
+                <label className="field"><span>قرار المراجع</span><select required value={choice.decision} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,decision:e.target.value}}))}><option value="" disabled>اختر قرار المراجعة</option><option value="accepted" disabled={item.result_status!=='ANSWER'}>اعتماد القراءة الآلية</option><option value="corrected">تصحيح الإجابة</option><option value="marked_blank">اعتبار السؤال فارغًا</option></select></label>
+                {choice.decision==='corrected' && <label className="field"><span>الإجابة بعد المراجعة</span><input value={choice.answer} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,answer:e.target.value.toUpperCase()}}))} placeholder="A / B / C / D"/></label>}
+                <label className="field"><span>ملاحظة (اختياري)</span><input value={choice.note || ''} onChange={e=>setReviewChoices(prev=>({...prev,[item.question_result_id]:{...choice,note:e.target.value}}))}/></label>
+                <button className="primary" disabled={!choice.decision || (choice.decision==='corrected' && !String(choice.answer || '').trim()) || (choice.decision==='accepted' && item.result_status!=='ANSWER')} onClick={()=>submitOmrReview(item)}>حفظ قرار المراجعة</button>
+              </div>
+            </article>;
+          })}</div>}
+          <h3 className="subheading">سجل المراجعة والمقارنة ({reviewedHistory.length})</h3>
+          {reviewedHistory.length===0 ? <div className="empty-state compact"><p>ستظهر هنا الأسئلة بعد حفظ قرارات المراجعين.</p></div> : <div className="review-history-list">{reviewedHistory.map(item=>{
+            const before=item.predicted_answer || 'لا توجد قراءة';
+            const after=item.reviewed_answer === '' ? 'فارغ' : (item.reviewed_answer || 'غير مسجل');
+            const changed=(item.predicted_answer || '') !== (item.reviewed_answer || '');
+            const decisionLabel={accepted:'اعتماد القراءة',corrected:'تصحيح يدوي',marked_blank:'تأكيد الفراغ'}[item.last_review_decision] || 'مراجعة مسجلة';
+            return <article className="review-history-card" key={item.question_result_id}>
+              <div className="review-history-head"><b>السؤال {item.question_number}</b><span className={changed?'history-changed':'history-same'}>{changed?'تغيرت القراءة':'مطابقة لقراءة المحرك'}</span></div>
+              <div className="review-comparison"><div><small>قراءة OMR</small><strong>{before}</strong></div><span className="comparison-arrow">←</span><div><small>قرار المراجع</small><strong>{after}</strong></div></div>
+              <p className="history-decision">{decisionLabel} · {item.last_reviewer_name || 'مراجع مسجل'} · {item.last_review_event_at ? new Date(item.last_review_event_at).toLocaleString('ar-EG') : new Date(item.reviewed_at).toLocaleString('ar-EG')}</p>
+              {item.review_note && <p className="history-note">ملاحظة: {item.review_note}</p>}
+              <button className="text-button visual-inspect" onClick={()=>{setSelectedScan(item.answer_sheet_id);setSelectedReviewItem(item);setScanZoom(3);}}>عرض الورقة ومراجعة الموضع</button>
+            </article>;
+          })}</div>}
+          <div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه مهم</b><p>هذه الشاشة تحفظ نتائج OMR وقرارات المراجعين فقط. لا تنشئ درجات نهائية ولا تنشر نتائج للطلاب. يلزم التحقق من صورة المسح ومطابقة القراءة يدويًا قبل أي إجراء لاحق.</p></div></div>
+        </section>}
+        {active === 'scanner-comparison' && <section className="panel">
+          <div className="panel-head"><div><h3>مقارنة أداء ماسحات OMR</h3><p>حمّل ملف field_omr_scanner_comparison.json الناتج من أداة التقرير الموحد. تتم القراءة داخل المتصفح ولا تُرفع الصورة أو البيانات إلى الخادم.</p></div></div>
+          <div className="scanner-report-import">
+            <label className="field"><span>ملف تقرير المقارنة (JSON)</span><input type="file" accept="application/json,.json" onChange={importScannerComparison}/></label>
+            {scannerReport && <button type="button" className="text-button" onClick={()=>{setScannerReport(null);setScannerReportName('');}}>مسح التقرير المحمّل</button>}
+          </div>
+          {scannerReport && <>
+            <div className="scanner-report-meta">
+              <span><b>الملف:</b> {scannerReportName}</span>
+              <span><b>نوع البيانات:</b> FIELD</span>
+              <span><b>حالة الدليل:</b> {scannerReport.evidence_status === 'FIELD_EVIDENCE_PRESENT' ? 'توجد سجلات ميدانية' : 'لا توجد سجلات ميدانية'}</span>
+            </div>
+            <div className="omr-quality-grid scanner-coverage">
+              <div className="quality-metric"><small>أوراق manifest</small><strong>{scannerReport.coverage.manifest_sheet_count ?? 0}</strong></div>
+              <div className="quality-metric"><small>أوراق لها سجلات تشغيل</small><strong>{scannerReport.coverage.metrics_sheet_count ?? 0}</strong></div>
+              <div className="quality-metric"><small>سجلات تشغيل مفقودة</small><strong>{scannerReport.coverage.missing_metrics_sheet_count ?? 0}</strong></div>
+              <div className="quality-metric"><small>مجموعات ماسح × split</small><strong>{scannerReport.coverage.scanner_split_group_count ?? 0}</strong></div>
+            </div>
+            {scannerReport.evidence_status === 'FIELD_EVIDENCE_PRESENT' ? <>
+              <h3 className="subheading">مقارنة الماسحات حسب مجموعة الاختبار</h3>
+              <DataTable headers={['كود الماسح','الطراز','المجموعة','أوراق العينة','سجلات التشغيل','المفقود','نجاح التسجيل','تطابق السؤال','أخطاء صامتة','إحالة للمراجعة','P95 ms']} rows={scannerReport.scanner_comparison.map(row=>[
+                row.scanner_code, row.scanner_model, row.split, row.manifest_sheet_count ?? 0,
+                row.metrics_sheet_count ?? 0, row.missing_metrics_sheet_count ?? 0,
+                row.registration_success_rate == null ? '—' : (Number(row.registration_success_rate)*100).toFixed(1)+'%',
+                row.exact_match_rate == null ? '—' : (Number(row.exact_match_rate)*100).toFixed(1)+'%',
+                row.silent_misread_count ?? '—',
+                row.review_or_nonanswer_rate == null ? '—' : (Number(row.review_or_nonanswer_rate)*100).toFixed(1)+'%',
+                row.processing_p95_ms ?? '—'
+              ])}/>
+              <div className="scanner-report-note"><b>أبعاد ظروف المسح المسجلة:</b> {(scannerReport.condition_dimensions || []).join('، ') || 'غير محددة'}.</div>
+            </> : <div className="empty-state compact"><p>التقرير لا يحتوي على سجلات FIELD قابلة للمقارنة. لن تُعرض بيانات SYNTHETIC على أنها أداء ميداني.</p></div>}
+            <div className="security-note"><ShieldCheck size={20}/><div><b>ضوابط قراءة التقرير</b><p>تُعرض CALIBRATION وTEST كمجموعتين منفصلتين. لا تُستخدم النتائج الإجمالية الوصفية لترتيب الماسحات أو اختيار العتبات. وجود بيانات ميدانية لا يعني اعتماد الماسح أو التصريح باستخدامه في امتحان رسمي.</p></div></div>
+          </>}
+          {!scannerReport && <div className="empty-state compact"><p>لم يتم تحميل تقرير بعد. أنشئ التقرير الموحد من ملفات نتائج التحقق الميداني ثم اختر ملف JSON هنا.</p></div>}
+        </section>}
         {active === 'settings' && <section className="panel empty-state"><div className="empty-icon"><Settings size={30}/></div><h3>{title}</h3><p>هذه الوحدة ضمن مراحل التطوير التالية. لن يتم تفعيل المسح أو اعتماد النتائج قبل إتمام المعايرة والاختبارات والصلاحيات.</p><span className="tag">قيد التطوير</span></section>}
         <footer>جامعة بورسعيد · نظام التصحيح الإلكتروني الذكي <span>نسخة التطوير 0.1</span></footer>
       </div>
