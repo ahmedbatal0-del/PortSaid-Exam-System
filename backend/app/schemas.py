@@ -52,6 +52,12 @@ class ExamStatusUpdate(BaseModel):
 
 
 
+class ScannerSessionCreate(BaseModel):
+    scanner_code: str = Field(min_length=2, max_length=60, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    scanner_model: str = Field(min_length=2, max_length=160)
+    source_device: str | None = Field(default=None, max_length=150)
+
+
 class OMRReviewDecision(BaseModel):
     decision: Literal["accepted", "corrected", "marked_blank"]
     answer: str | None = Field(default=None, max_length=10)
