@@ -471,6 +471,32 @@ function App() {
     finally { setResultsBusy(false); }
   }
 
+  async function exportPublishedResultsCsv() {
+    if (!resultsExam) return;
+    setResultsBusy(true);
+    try {
+      const response = await fetch(API + '/api/v1/exams/' + resultsExam + '/results/export.csv', {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        const detail = body.detail;
+        throw new Error(typeof detail === 'string' ? detail : (detail?.message || 'تعذر تصدير النتائج'));
+      }
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'exam-' + resultsExam + '-published-results.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      setNotice('تم تجهيز ملف النتائج المنشورة بصيغة CSV.');
+    } catch (e) { setNotice(e.message); }
+    finally { setResultsBusy(false); }
+  }
+
   function workflowStatusLabel(status) {
     return ({ draft: 'مسودة', reviewed: 'تمت المراجعة', approved: 'معتمدة', published: 'منشورة' })[status] || status || '—';
   }
@@ -535,6 +561,7 @@ function App() {
           <div className="row-actions results-actions">
             <button className="primary" disabled={!resultsExam || resultsBusy || exams.find(x=>x.id===resultsExam)?.status!=='closed'} onClick={prepareOmrGrades}>إعداد المسودات من نتائج OMR</button>
             <button className="text-button" disabled={!resultsExam || resultsBusy} onClick={()=>loadExamResults(resultsExam)}>تحديث النتائج</button>
+            <button className="text-button" disabled={!resultsExam || resultsBusy || exams.find(x=>x.id===resultsExam)?.status!=='published'} onClick={exportPublishedResultsCsv}>تصدير النتائج المنشورة CSV</button>
             <button className="primary" disabled={!resultsExam || resultsBusy || exams.find(x=>x.id===resultsExam)?.status!=='closed' || !examResults.length || examResults.some(x=>x.workflow_status!=='approved')} onClick={publishExamResults}>نشر النتائج المعتمدة</button>
           </div>
           {resultsBusy && <div className="notice">جارٍ تنفيذ العملية...</div>}
