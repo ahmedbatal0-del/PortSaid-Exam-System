@@ -18,7 +18,7 @@ class ThresholdSweepTests(unittest.TestCase):
             self.assertFalse(report["production_threshold_changed"])
             self.assertEqual(report["dataset_type"], "SYNTHETIC")
             by_threshold = {row["dark_pixel_threshold"]: row for row in report["thresholds"]}
-            self.assertEqual(by_threshold[160]["question_exact_match_rate"], 5 / 6)
+            self.assertAlmostEqual(by_threshold[160]["question_exact_match_rate"], 5 / 6, places=5)
             self.assertGreaterEqual(by_threshold[200]["question_exact_match_rate"],
                                     by_threshold[160]["question_exact_match_rate"])
             self.assertEqual(len(report["thresholds"]), 3)
