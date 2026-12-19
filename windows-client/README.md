@@ -15,16 +15,15 @@
 
 ## تنزيل حزمة Windows التجريبية
 
-تُنشر حزمة Windows x64 مستقلة كـGitHub Actions Artifact لمدة 14 يومًا من وقت التشغيل:
-- افتح [تشغيل CI رقم 329](https://github.com/ahmedbatal0-del/PortSaid-Exam-System/actions/runs/49415060236).
-- من قسم Artifacts نزّل `portsaid-windows-scanner-client-win-x64`.
+أحدث حزمة Windows x64 تجريبية تم بناؤها بنجاح في Workflow run [50480078061](https://github.com/ahmedbatal0-del/PortSaid-Exam-System/actions/runs/50480078061):
+- افتح صفحة التشغيل ثم قسم Artifacts.
+- نزّل `portsaid-windows-scanner-client-win-x64`.
+- رابط الـArtifact المباشر: https://github.com/ahmedbatal0-del/PortSaid-Exam-System/actions/runs/50480078061/artifacts/17306936087
 - فك ضغط ZIP في مجلد محلي موثوق، ثم شغّل `PortSaid.ScannerClient.exe`.
+- SHA-256 للملف المضغوط: `9cfefe62388efb974e31cf50aa04b02bd40c94ac0ae17b3d28cb185b9a4ddd2f`.
+- مدة الاحتفاظ التي يحددها Workflow هي **3 أيام** من وقت التشغيل؛ قد يصبح الرابط غير متاح بعد انتهاء المدة، لذا راجع أحدث تشغيل ناجح.
 - قد يمنع Windows SmartScreen تشغيل ملف غير موقّع؛ لا تتجاوز التحذير على جهاز الجامعة قبل مراجعة سياسة تقنية المعلومات والتوقيع المؤسسي.
 - هذه الحزمة أثر بناء تجريبي وليست إصدارًا رسميًا أو مثبتًا رقميًا. لا تنشرها للمستخدمين النهائيين ولا تربطها بامتحانات حقيقية.
-- تنتهي صلاحية الـArtifact بعد 14 يومًا؛ أعد تنزيله من أحدث تشغيل ناجح عند الحاجة.
-
-**SHA-256 للـArtifact ZIP المنشور في التشغيل 329:**  
-`a92ee5847975621b9c705dca4da2721c75a11dac45a762072163000f0dd68ffd`
 
 ## اختبارات سياسة رفع الدفعات
 من جذر المستودع، يمكن تشغيل الاختبارات المستقلة التي تتحقق من إيقاف دفعة ADF عند أول فشل، واستمرار رفع الصور العادية، وصحة العدادات، والدفعة الفارغة، وتمرير الإلغاء دون اعتباره رفضًا:
