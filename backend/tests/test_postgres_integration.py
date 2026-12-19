@@ -1612,8 +1612,18 @@ def test_omr_grading_requires_completed_run_and_resolved_review_queue(test_datab
         sheet_status = connection.execute(
             "SELECT status FROM answer_sheets WHERE id=%s", (sheet_id,)
         ).fetchone()[0]
+        scan_provenance = connection.execute(
+            """SELECT question_number, detected_answer, reviewed_answer,
+                      reviewed_by, is_ambiguous
+               FROM scanned_answers WHERE answer_sheet_id=%s ORDER BY question_number""",
+            (sheet_id,),
+        ).fetchall()
     assert result[0] == Decimal("10.00")
     assert result[1] == "draft"
     assert result[2] == grader_id
     assert result[3] is None
     assert sheet_status == "reviewed"
+    assert [(row[0], row[1], row[2], row[3], row[4]) for row in scan_provenance] == [
+        (1, "B", None, None, False),
+        (2, None, "A", reviewer_id, True),
+    ]
