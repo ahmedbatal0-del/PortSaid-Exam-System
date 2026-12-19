@@ -90,3 +90,7 @@ class ExamOut(BaseModel):
 class Message(BaseModel):
     message: str
     data: dict[str, Any] | None = None
+
+
+class ExamEnrollmentCreate(BaseModel):
+    student_ids: list[UUID] = Field(min_length=1, max_length=5000)
