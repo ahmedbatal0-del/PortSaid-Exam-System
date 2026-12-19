@@ -12,3 +12,4 @@ qrcode==8.2
 reportlab==4.2.5
 arabic-reshaper==3.0.0
 python-bidi==0.6.6
+zxing-cpp==2.3.0
