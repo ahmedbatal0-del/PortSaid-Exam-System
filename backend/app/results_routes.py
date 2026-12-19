@@ -1,0 +1,426 @@
+"""Integrated OMR grading and staged result approval/publication workflow."""
+
+from decimal import Decimal
+from uuid import UUID
+
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from psycopg.types.json import Jsonb
+
+from .auth import enforce_faculty_scope, get_current_user, require_roles
+from .config import settings
+
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["Integrated results"],
+    dependencies=[Depends(get_current_user)],
+)
+
+
+def connect():
+    return psycopg.connect(settings.database_url, row_factory=psycopg.rows.dict_row)
+
+
+class WorkflowNote(BaseModel):
+    note: str | None = Field(default=None, max_length=1000)
+
+
+def _get_result_for_update(cur, result_id: UUID):
+    cur.execute(
+        """SELECT r.id, r.exam_id, r.student_id, r.answer_sheet_id, r.score,
+                  r.max_score, r.workflow_status, r.prepared_by, r.reviewed_by,
+                  r.approved_by, e.faculty_id, e.status AS exam_status
+           FROM exam_results r
+           JOIN exams e ON e.id = r.exam_id
+           WHERE r.id = %s
+           FOR UPDATE OF r""",
+        (result_id,),
+    )
+    return cur.fetchone()
+
+
+@router.post("/exams/{exam_id}/omr-grades", status_code=201)
+def create_omr_grades(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator")),
+):
+    """Create draft grades only from completed OMR runs and resolved review queues."""
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, faculty_id, status, question_count, total_marks, answer_key
+                   FROM exams WHERE id = %s FOR UPDATE""",
+                (exam_id,),
+            )
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            if exam["status"] != "closed":
+                raise HTTPException(status_code=409, detail="OMR grading is available only after the exam is closed")
+
+            expected = {str(n) for n in range(1, exam["question_count"] + 1)}
+            answer_key = {str(k): str(v).strip().upper() for k, v in exam["answer_key"].items()}
+            cur.execute(
+                """SELECT question_number, marks FROM exam_question_marks
+                   WHERE exam_id = %s ORDER BY question_number""",
+                (exam_id,),
+            )
+            marks = {str(row["question_number"]): row["marks"] for row in cur.fetchall()}
+            if set(answer_key) != expected or set(marks) != expected or sum(marks.values(), Decimal("0")) != exam["total_marks"]:
+                raise HTTPException(status_code=409, detail="Complete the answer key and question weights before grading")
+
+            cur.execute(
+                """SELECT ee.student_id, s.id AS answer_sheet_id,
+                          latest.id AS run_id, latest.processing_status, latest.question_count
+                   FROM exam_enrollments ee
+                   JOIN answer_sheets s
+                     ON s.exam_id = ee.exam_id AND s.student_id = ee.student_id
+                   LEFT JOIN LATERAL (
+                       SELECT id, processing_status, question_count
+                       FROM omr_processing_runs
+                       WHERE answer_sheet_id = s.id
+                       ORDER BY started_at DESC, created_at DESC
+                       LIMIT 1
+                   ) latest ON TRUE
+                   WHERE ee.exam_id = %s AND ee.status = 'enrolled'
+                   ORDER BY ee.student_id
+                   FOR UPDATE OF s""",
+                (exam_id,),
+            )
+            candidates = cur.fetchall()
+            if not candidates:
+                raise HTTPException(status_code=409, detail="No enrolled students with answer sheets were found")
+            incomplete = [
+                row for row in candidates
+                if not row["run_id"] or row["processing_status"] != "completed"
+                or row["question_count"] != exam["question_count"]
+            ]
+            if incomplete:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "message": "All enrolled students must have a completed OMR run before grading",
+                        "incomplete_count": len(incomplete),
+                    },
+                )
+
+            created = 0
+            existing = 0
+            for candidate in candidates:
+                cur.execute(
+                    "SELECT id FROM exam_results WHERE exam_id=%s AND student_id=%s",
+                    (exam_id, candidate["student_id"]),
+                )
+                if cur.fetchone():
+                    existing += 1
+                    continue
+
+                cur.execute(
+                    """SELECT question_number, predicted_answer, result_status,
+                              reviewed_answer, reviewed_at
+                       FROM omr_question_results
+                       WHERE run_id = %s ORDER BY question_number""",
+                    (candidate["run_id"],),
+                )
+                question_rows = cur.fetchall()
+                if len(question_rows) != exam["question_count"] or {
+                    str(row["question_number"]) for row in question_rows
+                } != expected:
+                    raise HTTPException(status_code=409, detail="OMR run has an incomplete question set")
+                answers = {}
+                for row in question_rows:
+                    number = str(row["question_number"])
+                    if row["result_status"] == "ANSWER":
+                        answer = row["reviewed_answer"] if row["reviewed_at"] else row["predicted_answer"]
+                    else:
+                        if row["reviewed_at"] is None:
+                            raise HTTPException(
+                                status_code=409,
+                                detail=f"Question {number} still requires human review",
+                            )
+                        answer = row["reviewed_answer"]
+                    normalized = str(answer or "").strip().upper()
+                    if normalized and normalized not in {"A", "B", "C", "D", "E", "F"}:
+                        raise HTTPException(status_code=409, detail=f"Invalid resolved answer for question {number}")
+                    answers[number] = normalized or None
+
+                correct = {
+                    q for q, answer in answers.items()
+                    if answer is not None and answer == answer_key[q]
+                }
+                score = sum((marks[q] for q in correct), Decimal("0"))
+                cur.execute(
+                    """INSERT INTO exam_results
+                       (answer_sheet_id, student_id, exam_id, score, max_score,
+                        grading_version, prepared_by, prepared_at, workflow_status)
+                       VALUES (%s,%s,%s,%s,%s,'omr-weighted-v1',%s,NOW(),'draft')
+                       RETURNING id""",
+                    (candidate["answer_sheet_id"], candidate["student_id"], exam_id,
+                     score, exam["total_marks"], user["id"]),
+                )
+                result_id = cur.fetchone()["id"]
+                for q in sorted(expected, key=int):
+                    cur.execute(
+                        """INSERT INTO scanned_answers
+                           (answer_sheet_id, question_number, reviewed_answer,
+                            reviewed_by, reviewed_at, is_ambiguous)
+                           VALUES (%s,%s,%s,%s,NOW(),FALSE)
+                           ON CONFLICT (answer_sheet_id, question_number) DO UPDATE
+                           SET reviewed_answer=EXCLUDED.reviewed_answer,
+                               reviewed_by=EXCLUDED.reviewed_by,
+                               reviewed_at=EXCLUDED.reviewed_at,
+                               is_ambiguous=FALSE""",
+                        (candidate["answer_sheet_id"], int(q), answers[q], user["id"]),
+                    )
+                cur.execute(
+                    "UPDATE answer_sheets SET status='reviewed', review_required=FALSE WHERE id=%s",
+                    (candidate["answer_sheet_id"],),
+                )
+                cur.execute(
+                    """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                       VALUES (%s,'exam_result.omr_prepared','exam_result',%s,%s)""",
+                    (user["id"], result_id, Jsonb({
+                        "exam_id": str(exam_id),
+                        "student_id": str(candidate["student_id"]),
+                        "score": format(score, ".2f"),
+                        "max_score": format(exam["total_marks"], ".2f"),
+                        "correct_count": len(correct),
+                        "source_run_id": str(candidate["run_id"]),
+                        "grading_version": "omr-weighted-v1",
+                    })),
+                )
+                created += 1
+
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s,'exam.omr_grading_prepared','exam',%s,%s)""",
+                (user["id"], exam_id, Jsonb({
+                    "created_count": created, "existing_count": existing,
+                    "enrolled_count": len(candidates),
+                })),
+            )
+        return {
+            "exam_id": exam_id,
+            "created_count": created,
+            "existing_count": existing,
+            "enrolled_count": len(candidates),
+            "workflow_status": "draft",
+            "published": False,
+        }
+    except HTTPException:
+        raise
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(status_code=409, detail="A result already exists for one or more students") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not prepare OMR grades") from exc
+
+
+@router.get("/exams/{exam_id}/results")
+def list_exam_results(
+    exam_id: UUID,
+    status: str = Query(default="all", pattern="^(all|draft|reviewed|approved|published)$"),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT faculty_id FROM exams WHERE id=%s", (exam_id,))
+        exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+        params = [exam_id]
+        clause = ""
+        if status != "all":
+            clause = " AND r.workflow_status=%s"
+            params.append(status)
+        params.extend([limit, offset])
+        cur.execute(
+            """SELECT r.id, r.student_id, s.student_code, s.full_name,
+                      r.score, r.max_score, r.workflow_status, r.grading_version,
+                      r.prepared_at, r.reviewed_at, r.approved_at, r.published_at
+               FROM exam_results r
+               JOIN students s ON s.id=r.student_id
+               WHERE r.exam_id=%s""" + clause + """
+               ORDER BY s.student_code LIMIT %s OFFSET %s""",
+            params,
+        )
+        items = cur.fetchall()
+    return {"exam_id": exam_id, "status_filter": status, "items": items,
+            "limit": limit, "offset": offset}
+
+
+@router.get("/exam-results/{result_id}")
+def get_exam_result(
+    result_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT r.*, s.student_code, s.full_name, e.faculty_id, e.answer_key
+               FROM exam_results r
+               JOIN students s ON s.id=r.student_id
+               JOIN exams e ON e.id=r.exam_id
+               WHERE r.id=%s""",
+            (result_id,),
+        )
+        result = cur.fetchone()
+        if not result:
+            raise HTTPException(status_code=404, detail="Result not found")
+        enforce_faculty_scope(user, result["faculty_id"])
+        cur.execute(
+            """SELECT question_number, reviewed_answer
+               FROM scanned_answers WHERE answer_sheet_id=%s ORDER BY question_number""",
+            (result["answer_sheet_id"],),
+        )
+        answers = cur.fetchall()
+    return {
+        "result_id": result["id"], "exam_id": result["exam_id"],
+        "student_id": result["student_id"], "student_code": result["student_code"],
+        "student_name": result["full_name"], "score": result["score"],
+        "max_score": result["max_score"], "workflow_status": result["workflow_status"],
+        "grading_version": result["grading_version"], "prepared_by": result["prepared_by"],
+        "reviewed_by": result["reviewed_by"], "approved_by": result["approved_by"],
+        "published_at": result["published_at"],
+        "answers": [
+            {"question_number": row["question_number"],
+             "answer": row["reviewed_answer"],
+             "correct_answer": result["answer_key"].get(str(row["question_number"]))}
+            for row in answers
+        ],
+    }
+
+
+@router.post("/exam-results/{result_id}/review")
+def review_exam_result(
+    result_id: UUID,
+    payload: WorkflowNote,
+    user=Depends(require_roles("reviewer")),
+):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            result = _get_result_for_update(cur, result_id)
+            if not result:
+                raise HTTPException(status_code=404, detail="Result not found")
+            enforce_faculty_scope(user, result["faculty_id"])
+            if result["workflow_status"] != "draft":
+                raise HTTPException(status_code=409, detail="Only draft results can be reviewed")
+            if result["prepared_by"] == user["id"]:
+                raise HTTPException(status_code=403, detail="The preparer cannot review the same result")
+            cur.execute(
+                """UPDATE exam_results SET workflow_status='reviewed',
+                   reviewed_by=%s, reviewed_at=NOW()
+                   WHERE id=%s""",
+                (user["id"], result_id),
+            )
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s,'exam_result.reviewed','exam_result',%s,%s)""",
+                (user["id"], result_id, Jsonb({"note": payload.note})),
+            )
+        return {"result_id": result_id, "workflow_status": "reviewed"}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not review result") from exc
+
+
+@router.post("/exam-results/{result_id}/approve")
+def approve_exam_result(
+    result_id: UUID,
+    payload: WorkflowNote,
+    user=Depends(require_roles("super_admin", "university_admin")),
+):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            result = _get_result_for_update(cur, result_id)
+            if not result:
+                raise HTTPException(status_code=404, detail="Result not found")
+            enforce_faculty_scope(user, result["faculty_id"])
+            if result["workflow_status"] != "reviewed":
+                raise HTTPException(status_code=409, detail="Only reviewed results can be approved")
+            if user["id"] in {result["prepared_by"], result["reviewed_by"]}:
+                raise HTTPException(status_code=403, detail="Approver must be independent from preparer and reviewer")
+            cur.execute(
+                """UPDATE exam_results SET workflow_status='approved',
+                   approved_by=%s, approved_at=NOW()
+                   WHERE id=%s""",
+                (user["id"], result_id),
+            )
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s,'exam_result.approved','exam_result',%s,%s)""",
+                (user["id"], result_id, Jsonb({"note": payload.note})),
+            )
+        return {"result_id": result_id, "workflow_status": "approved"}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not approve result") from exc
+
+
+@router.post("/exams/{exam_id}/publish-results")
+def publish_exam_results(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin")),
+):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, faculty_id, status FROM exams WHERE id=%s FOR UPDATE",
+                (exam_id,),
+            )
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            if exam["status"] != "closed":
+                raise HTTPException(status_code=409, detail="Only closed exams can publish results")
+            cur.execute(
+                """SELECT COUNT(*) AS enrolled_count
+                   FROM exam_enrollments WHERE exam_id=%s AND status='enrolled'""",
+                (exam_id,),
+            )
+            enrolled = cur.fetchone()["enrolled_count"]
+            cur.execute(
+                """SELECT COUNT(*) AS result_count,
+                          COUNT(*) FILTER (WHERE workflow_status='approved') AS approved_count,
+                          COUNT(*) FILTER (WHERE workflow_status <> 'approved') AS not_approved_count
+                   FROM exam_results WHERE exam_id=%s""",
+                (exam_id,),
+            )
+            counts = cur.fetchone()
+            if enrolled == 0 or counts["result_count"] != enrolled or counts["approved_count"] != enrolled:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "message": "Every enrolled student must have an approved result before publication",
+                        "enrolled_count": enrolled,
+                        "result_count": counts["result_count"],
+                        "approved_count": counts["approved_count"],
+                        "not_approved_count": counts["not_approved_count"],
+                    },
+                )
+            cur.execute(
+                """UPDATE exam_results SET workflow_status='published',
+                   published_by=%s, published_at=NOW()
+                   WHERE exam_id=%s AND workflow_status='approved'""",
+                (user["id"], exam_id),
+            )
+            cur.execute("UPDATE exams SET status='published' WHERE id=%s", (exam_id,))
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s,'exam.results.published','exam',%s,%s)""",
+                (user["id"], exam_id, Jsonb({
+                    "published_count": counts["approved_count"],
+                    "enrolled_count": enrolled,
+                })),
+            )
+        return {"exam_id": exam_id, "workflow_status": "published",
+                "published_count": counts["approved_count"]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not publish exam results") from exc
