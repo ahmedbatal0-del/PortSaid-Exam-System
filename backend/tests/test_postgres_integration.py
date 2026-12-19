@@ -1733,3 +1733,84 @@ def test_results_csv_export_requires_publication_and_admin_role(test_database_ur
     assert audit is not None
     assert audit[0]["format"] == "csv"
     assert audit[0]["row_count"] == 1
+
+
+
+def test_publication_rejects_approved_result_for_unenrolled_student(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية اختبار النشر"),
+        ).fetchone()[0]
+        enrolled_student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"ENR-{uuid.uuid4().hex[:12]}", "طالب مسجل", faculty_id),
+        ).fetchone()[0]
+        unregistered_student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"UNR-{uuid.uuid4().hex[:12]}", "طالب غير مسجل", faculty_id),
+        ).fetchone()[0]
+        publisher_password = "synthetic-publisher-password"
+        publisher_username = f"publisher-{uuid.uuid4().hex}"
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin')""",
+            (publisher_username, hash_password(publisher_password), "Publisher"),
+        )
+        approver_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (f"approver-{uuid.uuid4().hex}", hash_password("synthetic-approver-password"), "Approver"),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+               (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                total_marks, question_count, status)
+               VALUES (%s, 'Course', 'Publication Integrity Test', CURRENT_DATE, 60, 10, 1, 'closed')
+               RETURNING id""",
+            (faculty_id,),
+        ).fetchone()[0]
+        connection.execute(
+            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+            (exam_id, enrolled_student_id),
+        )
+        sheet_id = connection.execute(
+            """INSERT INTO answer_sheets (exam_id, student_id, status)
+               VALUES (%s, %s, 'graded') RETURNING id""",
+            (exam_id, unregistered_student_id),
+        ).fetchone()[0]
+        connection.execute(
+            """INSERT INTO exam_results
+               (answer_sheet_id, student_id, exam_id, score, max_score, grading_version,
+                workflow_status, prepared_by, prepared_at, reviewed_by, reviewed_at,
+                approved_by, approved_at)
+               VALUES (%s, %s, %s, 8, 10, 'test-v1', 'approved',
+                       %s, NOW(), %s, NOW(), %s, NOW())""",
+            (sheet_id, unregistered_student_id, exam_id, approver_id, approver_id, approver_id),
+        )
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": publisher_username, "password": publisher_password},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        response = client.post(
+            f"/api/v1/exams/{exam_id}/publish-results",
+            headers=headers,
+        )
+        assert response.status_code == 409
+        assert response.json()["detail"]["unregistered_result_count"] == 1
+
+    with psycopg.connect(test_database_url) as connection:
+        status = connection.execute(
+            "SELECT status FROM exams WHERE id=%s", (exam_id,)
+        ).fetchone()[0]
+        result_status = connection.execute(
+            "SELECT workflow_status FROM exam_results WHERE exam_id=%s", (exam_id,)
+        ).fetchone()[0]
+    assert status == "closed"
+    assert result_status == "approved"
