@@ -77,5 +77,26 @@ class TiffBatchTests(unittest.TestCase):
         self.assertTrue(rows[0]["review_reason"])
 
 
+    def test_synthetic_mixed_tiff_batch_runs_against_explicit_layout(self):
+        from tools.omr.synthetic_fixtures import make_image, layout_dict
+
+        Image.fromarray(make_image()).save(self.scans / "synthetic-mixed.tiff", format="TIFF")
+        self.layout.write_text(json.dumps(layout_dict()), encoding="utf-8")
+        code = process_directory(self.scans, self.layout, self.out, self.report)
+        self.assertEqual(code, 0)
+
+        with self.out.open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(len(rows), 6)
+        self.assertEqual((rows[0]["status"], rows[0]["predicted_answer"]), ("ANSWER", "A"))
+        self.assertEqual(rows[1]["status"], "BLANK")
+        self.assertEqual(rows[2]["status"], "MULTIPLE")
+
+        data = json.loads(self.report.read_text(encoding="utf-8"))
+        self.assertTrue(data["omr_executed"])
+        self.assertEqual(data["files"][0]["question_rows"], 6)
+        self.assertEqual(data["dataset_type"], "SYNTHETIC_OR_AUTHORIZED_LOCAL_TEST_ONLY")
+
+
 if __name__ == "__main__":
     unittest.main()
