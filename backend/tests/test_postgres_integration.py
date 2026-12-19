@@ -619,6 +619,11 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
                RETURNING id""",
             (faculty_id, "مقرر آخر اصطناعي", "امتحان آخر تجريبي"),
         ).fetchone()[0]
+        connection.execute(
+            """INSERT INTO exam_enrollments (exam_id, student_id)
+               VALUES (%s, %s)""",
+            (exam_id, student_id),
+        )
 
     with TestClient(app) as client:
         login = client.post(
@@ -854,6 +859,10 @@ def test_versioned_answer_sheet_template_is_approved_and_bound_to_issued_sheet(t
 
         with psycopg.connect(test_database_url) as connection:
             connection.execute("UPDATE exams SET status = 'open' WHERE id = %s", (exam_id,))
+            connection.execute(
+                "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+                (exam_id, student_id),
+            )
 
         issued = client.post(
             f"/api/v1/exams/{exam_id}/answer-sheet-identities",
