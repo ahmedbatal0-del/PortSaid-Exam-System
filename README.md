@@ -77,7 +77,7 @@ python -m unittest discover -s tools/omr -p "test_*.py"
 
 ## الحالة الحالية وحدود الاستخدام
 
-آخر تحقق موثق بعد دمج PR #25 بتاريخ 19 ديسمبر 2026: Workflow run [`50480078061`](https://github.com/ahmedbatal0-del/PortSaid-Exam-System/actions/runs/50480078061) اكتمل بنجاح؛ اختبارات Backend/PostgreSQL: `51 passed, 2 warnings`، واختبارات أدوات OMR ومعايير جودة الماسح والجاهزية، وبناء الويب وعميل Windows ونشر الحزمة التجريبية اكتملت بنجاح. تقارير OMR الناتجة اصطناعية/تشخيصية فقط وليست تحققًا ميدانيًا.
+آخر تحقق قبل دمج PR #27: Workflow run [`50499320254`](https://github.com/ahmedbatal0-del/PortSaid-Exam-System/actions/runs/50499320254) اكتمل بنجاح على PR (Python وWeb وWindows Client: 3/3). تم دمج PR #27 في `main` بالـ commit `3b920bcb0a77c2af2a2d3bb12ae62aaaeda494cc`، لكن لم يظهر Workflow run جديد مرتبط بحدث push لهذا الدمج عند آخر تحقق. تقارير OMR الاصطناعية/التشخيصية لا تمثل تحققًا ميدانيًا. سجل تنفيذ بوابات الاختبار الميداني: `docs/FIELD_PILOT_EXECUTION_REGISTER_AR.md`؛ ولا توجد نتائج ماسح/ADF أو OMR حقيقية مسجلة حتى الآن.
 
 ما يزال مطلوبًا قبل أي تشغيل فعلي:
 - جمع صور ممسوحة حقيقية بموافقات الجامعة، وإعداد مرجع بشري مستقل، ثم معايرة واختبار OMR على مجموعتي CALIBRATION وTEST منفصلتين.
