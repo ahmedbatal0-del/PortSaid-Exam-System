@@ -230,6 +230,6 @@ def test_complete_exam_lifecycle_through_api(lifecycle_database_url, monkeypatch
     assert result[0] == Decimal("6.00")
     assert result[1] == Decimal("10.00")
     assert result[2] == "published"
-    assert result[3] != result[4] != result[5] != result[6]
+    assert len({str(actor_id) for actor_id in result[3:]}) == 4
     assert exam_status == "published"
     assert "exam.results.published" in audit_actions
