@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 import cv2
 import numpy as np
 import psycopg
+import qrcode
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import File, Form, UploadFile
 from fastapi.responses import Response
@@ -52,18 +53,22 @@ logger = logging.getLogger(__name__)
 
 def create_identity_qr(payload: str) -> str:
     try:
-        image = cv2.QRCodeEncoder_create().encode(payload)
-        image = cv2.copyMakeBorder(
-            image, 4, 4, 4, 4, cv2.BORDER_CONSTANT, value=255
+        # Use a dedicated QR encoder rather than OpenCV's encoder. OpenCV's
+        # encoder can produce symbols that its paired decoder intermittently
+        # fails to decode for URL-safe random identity tokens.
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=8,
+            border=4,
         )
-        image = cv2.resize(
-            image, None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST
-        )
-        encoded, png = cv2.imencode(".png", image)
-        if not encoded:
-            raise HTTPException(status_code=503, detail="Could not create QR identity")
-        return base64.b64encode(png).decode("ascii")
-    except cv2.error as exc:
+        qr.add_data(payload)
+        qr.make(fit=True)
+        image = qr.make_image(fill_color="black", back_color="white").convert("RGB")
+        png = io.BytesIO()
+        image.save(png, format="PNG")
+        return base64.b64encode(png.getvalue()).decode("ascii")
+    except (qrcode.exceptions.DataOverflowError, OSError, ValueError) as exc:
         raise HTTPException(
             status_code=503, detail="Could not create QR identity"
         ) from exc
