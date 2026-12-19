@@ -309,7 +309,7 @@ def get_exam_result(
             raise HTTPException(status_code=404, detail="Result not found")
         enforce_faculty_scope(user, result["faculty_id"])
         cur.execute(
-            """SELECT a.question_number, a.detected_answer, a.reviewed_answer,
+            """SELECT a.question_number, a.detected_answer, a.reviewed_answer, a.reviewed_at,
                       a.confidence, a.is_ambiguous, m.marks AS max_marks
                FROM scanned_answers a
                LEFT JOIN exam_question_marks m
@@ -331,15 +331,16 @@ def get_exam_result(
                 "question_number": row["question_number"],
                 "detected_answer": row["detected_answer"],
                 "reviewed_answer": row["reviewed_answer"],
-                "answer": row["reviewed_answer"] if row["reviewed_answer"] is not None else row["detected_answer"],
+                "reviewed_at": row["reviewed_at"],
+                "answer": row["reviewed_answer"] if row["reviewed_at"] is not None else row["detected_answer"],
                 "correct_answer": result["answer_key"].get(str(row["question_number"])),
                 "is_correct": (
-                    (row["reviewed_answer"] if row["reviewed_answer"] is not None else row["detected_answer"])
+                    (row["reviewed_answer"] if row["reviewed_at"] is not None else row["detected_answer"])
                     or ""
                 ).strip().upper() == str(result["answer_key"].get(str(row["question_number"]), "")).strip().upper(),
                 "max_marks": row["max_marks"],
                 "marks_awarded": row["max_marks"] if (
-                    (row["reviewed_answer"] if row["reviewed_answer"] is not None else row["detected_answer"])
+                    (row["reviewed_answer"] if row["reviewed_at"] is not None else row["detected_answer"])
                     or ""
                 ).strip().upper() == str(result["answer_key"].get(str(row["question_number"]), "")).strip().upper() else Decimal("0"),
                 "confidence": row["confidence"],
