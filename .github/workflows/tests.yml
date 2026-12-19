@@ -6,6 +6,10 @@ on:
     branches: [main, phase-10-windows-scanner-client]
   workflow_dispatch:
 
+# The workflow only reads repository content; keep GITHUB_TOKEN least-privileged.
+permissions:
+  contents: read
+
 jobs:
   python:
     runs-on: ubuntu-latest
@@ -27,8 +31,8 @@ jobs:
       DATABASE_URL: postgresql://exam_user:test_only_password@localhost:5432/exam_system_test
       TEST_DATABASE_URL: postgresql://exam_user:test_only_password@localhost:5432/exam_system_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -75,7 +79,7 @@ jobs:
       # for an explicit manual run or a push to main.
       - name: Upload synthetic OMR validation and diagnostics
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: omr-synthetic-validation
           path: reports/omr/synthetic-mixed/
@@ -85,8 +89,8 @@ jobs:
   web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - run: npm install --no-package-lock --no-audit --no-fund
@@ -97,8 +101,8 @@ jobs:
   windows-client:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "8.0.x"
       - name: Restore Windows client
@@ -111,7 +115,7 @@ jobs:
         run: dotnet publish windows-client/PortSaid.ScannerClient.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o windows-client/publish
       - name: Upload Windows client package
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: portsaid-windows-scanner-client-win-x64
           path: windows-client/publish/
