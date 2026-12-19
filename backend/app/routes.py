@@ -103,7 +103,6 @@ def read_identity_qr(content: bytes) -> tuple[str, str, str]:
                 rgb_image = image.convert("RGB")
                 rgb_image.load()
                 decoded = cv2.cvtColor(np.asarray(rgb_image), cv2.COLOR_RGB2BGR)
-                image.verify() if image_format != "TIFF" else None
     except HTTPException:
         raise
     except (
