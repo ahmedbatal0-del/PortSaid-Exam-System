@@ -619,11 +619,6 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
                RETURNING id""",
             (faculty_id, "مقرر آخر اصطناعي", "امتحان آخر تجريبي"),
         ).fetchone()[0]
-        connection.execute(
-            """INSERT INTO exam_enrollments (exam_id, student_id)
-               VALUES (%s, %s)""",
-            (exam_id, student_id),
-        )
 
     with TestClient(app) as client:
         login = client.post(
@@ -652,6 +647,19 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
             json={"student_id": str(other_student_id)},
         )
         assert wrong_faculty_student.status_code == 422
+
+        unregistered_issue = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers,
+            json={"student_id": str(student_id)},
+        )
+        assert unregistered_issue.status_code == 409
+
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute(
+                "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+                (exam_id, student_id),
+            )
 
         issued = client.post(
             f"/api/v1/exams/{exam_id}/answer-sheet-identities",
