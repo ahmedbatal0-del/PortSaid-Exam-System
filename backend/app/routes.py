@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 import psycopg
 import qrcode
+import zxingcpp
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi import File, Form, UploadFile
 from fastapi.responses import Response
@@ -159,6 +160,27 @@ def read_identity_qr(content: bytes) -> tuple[str, str, str]:
                 detail="Answer-sheet image contains multiple QR identities",
             )
         payload = unique_candidates[0] if unique_candidates else ""
+
+        # OpenCV may detect but fail to decode QR symbols embedded in full-page
+        # scans. Use ZXing-C++ as an independent decoder before rejecting the page.
+        if not payload:
+            try:
+                zxing_results = zxingcpp.read_barcodes(decoded)
+                zxing_candidates = [
+                    result.text for result in zxing_results
+                    if result.format == zxingcpp.BarcodeFormat.QRCode and result.text
+                ]
+                unique_zxing_candidates = list(dict.fromkeys(zxing_candidates))
+                if len(unique_zxing_candidates) > 1:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Answer-sheet image contains multiple QR identities",
+                    )
+                payload = unique_zxing_candidates[0] if unique_zxing_candidates else ""
+            except HTTPException:
+                raise
+            except Exception:
+                logger.exception("ZXing-C++ fallback could not decode answer-sheet QR")
     except HTTPException:
         raise
     except cv2.error as exc:
