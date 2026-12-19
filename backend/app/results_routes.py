@@ -446,25 +446,40 @@ def publish_exam_results(
             )
             enrolled = cur.fetchone()["enrolled_count"]
             cur.execute(
-                """SELECT COUNT(*) AS result_count,
-                          COUNT(*) FILTER (WHERE workflow_status='approved') AS approved_count,
-                          COUNT(*) FILTER (WHERE workflow_status <> 'approved') AS not_approved_count,
-                          COUNT(*) FILTER (WHERE approved_by=%s) AS approved_by_publisher
-                   FROM exam_results WHERE exam_id=%s""",
+                """SELECT COUNT(*) FILTER (WHERE ee.student_id IS NOT NULL) AS result_count,
+                          COUNT(*) FILTER (
+                              WHERE ee.student_id IS NOT NULL AND r.workflow_status='approved'
+                          ) AS approved_count,
+                          COUNT(*) FILTER (
+                              WHERE ee.student_id IS NOT NULL AND r.workflow_status <> 'approved'
+                          ) AS not_approved_count,
+                          COUNT(*) FILTER (WHERE r.approved_by=%s) AS approved_by_publisher,
+                          COUNT(*) FILTER (WHERE ee.student_id IS NULL) AS unregistered_result_count
+                   FROM exam_results r
+                   LEFT JOIN exam_enrollments ee
+                     ON ee.exam_id=r.exam_id AND ee.student_id=r.student_id
+                    AND ee.status='enrolled'
+                   WHERE r.exam_id=%s""",
                 (user["id"], exam_id),
             )
             counts = cur.fetchone()
             if counts["approved_by_publisher"]:
                 raise HTTPException(status_code=403, detail="Publisher must be independent from the approver")
-            if enrolled == 0 or counts["result_count"] != enrolled or counts["approved_count"] != enrolled:
+            if (
+                enrolled == 0
+                or counts["result_count"] != enrolled
+                or counts["approved_count"] != enrolled
+                or counts["unregistered_result_count"] != 0
+            ):
                 raise HTTPException(
                     status_code=409,
                     detail={
-                        "message": "Every enrolled student must have an approved result before publication",
+                        "message": "Every enrolled student must have exactly one approved result before publication",
                         "enrolled_count": enrolled,
                         "result_count": counts["result_count"],
                         "approved_count": counts["approved_count"],
                         "not_approved_count": counts["not_approved_count"],
+                        "unregistered_result_count": counts["unregistered_result_count"],
                     },
                 )
             cur.execute(
