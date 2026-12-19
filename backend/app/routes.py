@@ -2138,7 +2138,7 @@ def manually_grade_exam(
                 answer_sheet_id = existing_sheet["id"]
                 cur.execute(
                     """UPDATE answer_sheets
-                       SET review_required = FALSE, status = 'graded',
+                       SET review_required = FALSE, status = 'reviewed',
                            identity_token_hash = NULL
                        WHERE id = %s""",
                     (answer_sheet_id,),
@@ -2173,8 +2173,8 @@ def manually_grade_exam(
             cur.execute(
                 """INSERT INTO exam_results
                        (answer_sheet_id, student_id, exam_id, score, max_score,
-                        grading_version, verified_by, verified_at)
-                   VALUES (%s, %s, %s, %s, %s, 'weighted-v1', %s, NOW())
+                        grading_version, prepared_by, prepared_at, workflow_status)
+                   VALUES (%s, %s, %s, %s, %s, 'weighted-v1', %s, NOW(), 'draft')
                    RETURNING id""",
                 (
                     answer_sheet_id,
@@ -2212,6 +2212,7 @@ def manually_grade_exam(
             "score": score,
             "max_score": exam["total_marks"],
             "grading_version": "weighted-v1",
+            "workflow_status": "draft",
             "correct_count": len(correct_questions),
             "question_results": [
                 {
