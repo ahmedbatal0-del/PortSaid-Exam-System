@@ -117,6 +117,10 @@ def test_personalized_pdf_endpoint_issues_and_audits_a_template_bound_sheet(
         exam_id = exam.json()["id"]
         with psycopg.connect(pdf_test_database_url) as connection:
             connection.execute("UPDATE exams SET status = 'open' WHERE id = %s", (exam_id,))
+            connection.execute(
+                "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+                (exam_id, student_id),
+            )
 
         response = client.post(
             f"/api/v1/exams/{exam_id}/answer-sheet-pdfs",
