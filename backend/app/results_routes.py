@@ -134,8 +134,8 @@ def create_omr_grades(
                     continue
 
                 cur.execute(
-                    """SELECT qr.question_number, qr.predicted_answer, qr.result_status,
-                              qr.reviewed_answer, qr.reviewed_at, t.layout
+                    """SELECT qr.question_number, qr.predicted_answer, qr.confidence, qr.result_status,
+                              qr.reviewed_answer, qr.reviewed_by, qr.reviewed_at, t.layout
                        FROM omr_question_results qr
                        JOIN omr_processing_runs pr ON pr.id = qr.run_id
                        JOIN answer_sheet_templates t ON t.id = pr.template_id
@@ -192,17 +192,25 @@ def create_omr_grades(
                 )
                 result_id = cur.fetchone()["id"]
                 for q in sorted(expected, key=int):
+                    source_row = next(row for row in question_rows if str(row["question_number"]) == q)
                     cur.execute(
                         """INSERT INTO scanned_answers
-                           (answer_sheet_id, question_number, reviewed_answer,
-                            reviewed_by, reviewed_at, is_ambiguous)
-                           VALUES (%s,%s,%s,%s,NOW(),FALSE)
+                           (answer_sheet_id, question_number, detected_answer, confidence,
+                            reviewed_answer, reviewed_by, reviewed_at, is_ambiguous)
+                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
                            ON CONFLICT (answer_sheet_id, question_number) DO UPDATE
-                           SET reviewed_answer=EXCLUDED.reviewed_answer,
+                           SET detected_answer=EXCLUDED.detected_answer,
+                               confidence=EXCLUDED.confidence,
+                               reviewed_answer=EXCLUDED.reviewed_answer,
                                reviewed_by=EXCLUDED.reviewed_by,
                                reviewed_at=EXCLUDED.reviewed_at,
-                               is_ambiguous=FALSE""",
-                        (candidate["answer_sheet_id"], int(q), answers[q], user["id"]),
+                               is_ambiguous=EXCLUDED.is_ambiguous""",
+                        (
+                            candidate["answer_sheet_id"], int(q),
+                            source_row["predicted_answer"], source_row["confidence"],
+                            source_row["reviewed_answer"], source_row["reviewed_by"],
+                            source_row["reviewed_at"], source_row["result_status"] != "ANSWER",
+                        ),
                     )
                 cur.execute(
                     "UPDATE answer_sheets SET status='reviewed', review_required=FALSE WHERE id=%s",
@@ -301,9 +309,13 @@ def get_exam_result(
             raise HTTPException(status_code=404, detail="Result not found")
         enforce_faculty_scope(user, result["faculty_id"])
         cur.execute(
-            """SELECT question_number, reviewed_answer
-               FROM scanned_answers WHERE answer_sheet_id=%s ORDER BY question_number""",
-            (result["answer_sheet_id"],),
+            """SELECT a.question_number, a.detected_answer, a.reviewed_answer,
+                      a.confidence, a.is_ambiguous, m.marks AS max_marks
+               FROM scanned_answers a
+               LEFT JOIN exam_question_marks m
+                 ON m.exam_id=%s AND m.question_number=a.question_number
+               WHERE a.answer_sheet_id=%s ORDER BY a.question_number""",
+            (result["exam_id"], result["answer_sheet_id"]),
         )
         answers = cur.fetchall()
     return {
@@ -315,9 +327,24 @@ def get_exam_result(
         "reviewed_by": result["reviewed_by"], "approved_by": result["approved_by"],
         "published_at": result["published_at"],
         "answers": [
-            {"question_number": row["question_number"],
-             "answer": row["reviewed_answer"],
-             "correct_answer": result["answer_key"].get(str(row["question_number"]))}
+            {
+                "question_number": row["question_number"],
+                "detected_answer": row["detected_answer"],
+                "reviewed_answer": row["reviewed_answer"],
+                "answer": row["reviewed_answer"] if row["reviewed_answer"] is not None else row["detected_answer"],
+                "correct_answer": result["answer_key"].get(str(row["question_number"])),
+                "is_correct": (
+                    (row["reviewed_answer"] if row["reviewed_answer"] is not None else row["detected_answer"])
+                    or ""
+                ).strip().upper() == str(result["answer_key"].get(str(row["question_number"]), "")).strip().upper(),
+                "max_marks": row["max_marks"],
+                "marks_awarded": row["max_marks"] if (
+                    (row["reviewed_answer"] if row["reviewed_answer"] is not None else row["detected_answer"])
+                    or ""
+                ).strip().upper() == str(result["answer_key"].get(str(row["question_number"]), "")).strip().upper() else Decimal("0"),
+                "confidence": row["confidence"],
+                "is_ambiguous": row["is_ambiguous"],
+            }
             for row in answers
         ],
     }
