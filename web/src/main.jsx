@@ -556,8 +556,8 @@ function App() {
             </div>
             <DataTable headers={['السؤال','قراءة OMR','قرار المراجع','الإجابة المحتسبة','الإجابة النموذجية','صحيح؟','الدرجة']} rows={(selectedResult.answers || []).map(answer=>[
               answer.question_number, answer.detected_answer || '—',
-              answer.reviewed_answer === '' ? 'فارغ' : (answer.reviewed_answer || '—'),
-              answer.answer === '' ? 'فارغ' : (answer.answer || '—'),
+              answer.reviewed_at ? (answer.reviewed_answer ?? 'فارغ') : 'لم تتم مراجعة الإجابة',
+              answer.answer === '' || answer.answer === null ? 'فارغ' : (answer.answer || '—'),
               answer.correct_answer || '—', answer.is_correct ? 'نعم' : 'لا',
               `${answer.marks_awarded ?? 0} / ${answer.max_marks ?? 0}`
             ])}/>
