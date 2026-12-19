@@ -76,22 +76,34 @@ def create_identity_qr(payload: str) -> str:
 
 
 def read_identity_qr(content: bytes) -> tuple[str, str, str]:
+    """Decode one authorized identity QR from a bounded single-page raster image."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(content)) as image:
                 image_format = image.format
-                if image_format not in {"JPEG", "PNG"}:
+                if image_format not in {"JPEG", "PNG", "TIFF"}:
                     raise HTTPException(
                         status_code=415,
-                        detail="Answer-sheet scans must be JPEG or PNG images",
+                        detail="Answer-sheet scans must be JPEG, PNG, or single-page TIFF images",
                     )
                 if image.width * image.height > MAX_ANSWER_SHEET_PIXELS:
                     raise HTTPException(
                         status_code=413,
                         detail="Answer-sheet image exceeds the pixel limit",
                     )
-                image.verify()
+                # Multi-page TIFF is rejected explicitly: silently processing only
+                # frame zero could drop answer sheets from an ADF scan batch.
+                if image_format == "TIFF" and getattr(image, "n_frames", 1) != 1:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Multi-page TIFF is not accepted; upload one TIFF page per answer sheet",
+                    )
+                image.load()
+                rgb_image = image.convert("RGB")
+                rgb_image.load()
+                decoded = cv2.cvtColor(np.asarray(rgb_image), cv2.COLOR_RGB2BGR)
+                image.verify() if image_format != "TIFF" else None
     except HTTPException:
         raise
     except (
@@ -99,15 +111,13 @@ def read_identity_qr(content: bytes) -> tuple[str, str, str]:
         Image.DecompressionBombWarning,
         OSError,
         UnidentifiedImageError,
+        ValueError,
     ) as exc:
         raise HTTPException(
-            status_code=415, detail="Uploaded file is not a valid JPEG or PNG image"
+            status_code=415, detail="Uploaded file is not a valid supported image"
         ) from exc
 
     try:
-        decoded = cv2.imdecode(
-            np.frombuffer(content, dtype=np.uint8), cv2.IMREAD_COLOR
-        )
         if decoded is None:
             raise HTTPException(
                 status_code=415, detail="Could not decode answer-sheet image"
@@ -1375,7 +1385,7 @@ async def receive_answer_sheet(
         raise
     token_hash = hashlib.sha256(token.encode("ascii")).digest()
     image_digest = hashlib.sha256(content).hexdigest()
-    extension = "jpg" if image_format == "JPEG" else "png"
+    extension = {"JPEG": "jpg", "PNG": "png", "TIFF": "tiff"}[image_format]
     storage_key = (
         Path(str(exam_id))
         / sheet_id_text
