@@ -1196,6 +1196,10 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
                RETURNING id""",
             (faculty_id, "Synthetic scanner course", "Synthetic scanner session exam"),
         ).fetchone()[0]
+        connection.execute(
+            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+            (exam_id, student_id),
+        )
 
     with TestClient(app) as client:
         login = client.post(
