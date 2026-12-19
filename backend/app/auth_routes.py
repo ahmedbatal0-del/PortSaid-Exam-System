@@ -1,8 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
-from .auth import get_db, verify_password, create_access_token, get_current_user
+from .auth import (
+    get_db,
+    verify_password,
+    hash_password,
+    create_access_token,
+    get_current_user,
+)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
+
+# Perform the same expensive password-hash verification when the account is
+# missing or inactive, reducing username/account-state timing differences.
+DUMMY_PASSWORD_HASH = hash_password("nonexistent-account-password-verification")
 
 
 @router.post("/token")
@@ -18,7 +28,14 @@ def login(form: OAuth2PasswordRequestForm = Depends()):
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Authentication service unavailable") from exc
 
-    if not user or not user["is_active"] or not verify_password(form.password, user["password_hash"]):
+    stored_hash = (
+        user["password_hash"]
+        if user and user["is_active"]
+        else DUMMY_PASSWORD_HASH
+    )
+    password_valid = verify_password(form.password, stored_hash)
+
+    if not user or not user["is_active"] or not password_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",

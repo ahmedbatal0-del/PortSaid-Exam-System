@@ -91,9 +91,15 @@ def test_login_rejects_incorrect_password(monkeypatch):
     assert response.json()["detail"] == "Incorrect username or password"
 
 
-def test_login_rejects_inactive_account(monkeypatch):
+def test_login_rejects_inactive_account_and_verifies_dummy_hash(monkeypatch):
     user = sample_user(active=False)
+    verified_hashes = []
     monkeypatch.setattr(auth_routes, "get_db", lambda: FakeConnection(user))
+    monkeypatch.setattr(
+        auth_routes,
+        "verify_password",
+        lambda password, hashed: verified_hashes.append(hashed) or False,
+    )
 
     with TestClient(app) as client:
         response = client.post(
@@ -102,6 +108,27 @@ def test_login_rejects_inactive_account(monkeypatch):
         )
 
     assert response.status_code == 401
+    assert verified_hashes == [auth_routes.DUMMY_PASSWORD_HASH]
+
+
+def test_login_rejects_unknown_account_and_performs_password_verification(monkeypatch):
+    verified_hashes = []
+    monkeypatch.setattr(auth_routes, "get_db", lambda: FakeConnection(None))
+    monkeypatch.setattr(
+        auth_routes,
+        "verify_password",
+        lambda password, hashed: verified_hashes.append(hashed) or False,
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/auth/token",
+            data={"username": "unknown-user", "password": "test-only-password"},
+        )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Incorrect username or password"
+    assert verified_hashes == [auth_routes.DUMMY_PASSWORD_HASH]
 
 
 def test_role_guard_rejects_unassigned_role():
