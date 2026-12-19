@@ -1501,11 +1501,12 @@ def test_omr_grading_requires_completed_run_and_resolved_review_queue(test_datab
                VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
             (grader_username, hash_password(grader_password), "OMR Grade Preparer"),
         ).fetchone()[0]
+        reviewer_username = f"omr-reviewer-{uuid.uuid4().hex}"
+        reviewer_password = "synthetic-review-password"
         reviewer_id = connection.execute(
             """INSERT INTO users (username, password_hash, full_name, role, faculty_id)
                VALUES (%s, %s, %s, 'reviewer', %s) RETURNING id""",
-            (f"omr-reviewer-{uuid.uuid4().hex}", hash_password("synthetic-review-password"),
-             "OMR Reviewer", faculty_id),
+            (reviewer_username, hash_password(reviewer_password), "OMR Reviewer", faculty_id),
         ).fetchone()[0]
         layout = {
             "questions": [
@@ -1583,13 +1584,26 @@ def test_omr_grading_requires_completed_run_and_resolved_review_queue(test_datab
         assert unresolved.status_code == 409
         assert unresolved.json()["detail"] == "Question 2 still requires human review"
 
-        with psycopg.connect(test_database_url) as connection:
-            connection.execute(
-                """UPDATE omr_question_results
-                   SET reviewed_answer='A', reviewed_by=%s, reviewed_at=NOW()
-                   WHERE id=%s""",
-                (reviewer_id, question_two_id),
-            )
+        reviewer_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": reviewer_username, "password": reviewer_password},
+        )
+        assert reviewer_login.status_code == 200, reviewer_login.text
+        reviewer_headers = {
+            "Authorization": f"Bearer {reviewer_login.json()['access_token']}"
+        }
+        review = client.post(
+            f"/api/v1/omr-question-results/{question_two_id}/review",
+            headers=reviewer_headers,
+            json={
+                "decision": "corrected",
+                "answer": "A",
+                "note": "Synthetic integration-test human verification",
+            },
+        )
+        assert review.status_code == 200, review.text
+        assert review.json()["reviewed_answer"] == "A"
+        assert review.json()["grades_created"] is False
 
         prepared = client.post(f"/api/v1/exams/{exam_id}/omr-grades", headers=headers)
         assert prepared.status_code == 201
