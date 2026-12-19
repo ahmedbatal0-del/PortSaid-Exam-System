@@ -139,3 +139,13 @@
 - التحقق العلمي من OMR: `docs/OMR_VALIDATION_AR.md`
 - التقرير الطبقي الميداني: `docs/OMR_FIELD_STRATIFIED_REPORT_AR.md`
 - تعليمات التشغيل الحالية: `README.md`
+
+
+## ملحق تحديث بعد دمج PR #27 – 19 ديسمبر 2026
+
+- تم دمج PR #26 (تحديث توثيق الجاهزية) وPR #27 (تحديث GitHub Actions إلى إصدارات متوافقة مع Node.js 24) في `main`.
+- Merge commit الخاص بـ PR #27: `3b920bcb0a77c2af2a2d3bb12ae62aaaeda494cc`.
+- فحوصات PR #27 قبل الدمج: Python وWeb وWindows Client ناجحة (3/3)، Workflow run `50499320254`.
+- لم يظهر Workflow run جديد مرتبط بحدث push للـ merge commit عند آخر تحقق؛ لذلك لا نسجل نجاح CI بعد الدمج على هذا commit.
+- أضيف سجل تنفيذ بوابات الجاهزية الميدانية في `docs/FIELD_PILOT_EXECUTION_REGISTER_AR.md`. حالته الابتدائية توثق أن اختبار الماسح/ADF الفعلي، وفحص الورق الحقيقي، وقياس OMR على FIELD لم تنفذ بعد.
+- لا يتغير قرار الاستخدام: النظام غير معتمد للإنتاج أو الامتحانات الرسمية، ولا يوجد إثبات نشر على خادم الجامعة.
