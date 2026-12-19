@@ -908,6 +908,16 @@ def generate_personalized_answer_sheet_pdf(
                     status_code=422,
                     detail="Student is inactive, unknown, or belongs to another faculty",
                 )
+            cur.execute(
+                """SELECT 1 FROM exam_enrollments
+                   WHERE exam_id = %s AND student_id = %s AND status = 'enrolled'""",
+                (exam_id, payload.student_id),
+            )
+            if not cur.fetchone():
+                raise HTTPException(
+                    status_code=409,
+                    detail="Student must be enrolled in this exam before an answer sheet is issued",
+                )
 
             cur.execute(
                 """SELECT id, status, image_storage_key FROM answer_sheets
