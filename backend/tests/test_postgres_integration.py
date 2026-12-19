@@ -1291,3 +1291,93 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
     assert [row[0] for row in audit_actions] == [
         "scanner_session.started", "scanner_session.completed"
     ]
+
+
+def test_exam_enrollment_is_faculty_scoped_idempotent_and_audited(
+    test_database_url, monkeypatch
+):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية تسجيل اصطناعية"),
+        ).fetchone()[0]
+        other_faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية أخرى اصطناعية"),
+        ).fetchone()[0]
+        student_ids = [
+            connection.execute(
+                """INSERT INTO students (student_code, full_name, faculty_id)
+                   VALUES (%s, %s, %s) RETURNING id""",
+                (f"SYN-{uuid.uuid4().hex[:12]}", f"Student {i}", faculty_id),
+            ).fetchone()[0]
+            for i in range(2)
+        ]
+        other_student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"SYN-{uuid.uuid4().hex[:12]}", "Other Faculty Student", other_faculty_id),
+        ).fetchone()[0]
+        username = f"synthetic-{uuid.uuid4().hex}"
+        password = "synthetic-enrollment-password"
+        user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (username, hash_password(password), "Synthetic Enrollment Admin"),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+                   (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                    total_marks, question_count, status)
+               VALUES (%s, 'Course', 'Enrollment Test', CURRENT_DATE, 60, 10, 2, 'approved')
+               RETURNING id""",
+            (faculty_id,),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post("/api/v1/auth/token", data={"username": username, "password": password})
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        cross_faculty = client.post(
+            f"/api/v1/exams/{exam_id}/enrollments",
+            headers=headers,
+            json={"student_ids": [str(student_ids[0]), str(other_student_id)]},
+        )
+        assert cross_faculty.status_code == 422
+        assert client.post(
+            f"/api/v1/exams/{exam_id}/enrollments",
+            headers=headers,
+            json={"student_ids": [str(student_ids[0]), str(student_ids[0])]},
+        ).status_code == 422
+        enrolled = client.post(
+            f"/api/v1/exams/{exam_id}/enrollments",
+            headers=headers,
+            json={"student_ids": [str(x) for x in student_ids]},
+        )
+        assert enrolled.status_code == 200
+        assert enrolled.json()["newly_enrolled_count"] == 2
+        repeated = client.post(
+            f"/api/v1/exams/{exam_id}/enrollments",
+            headers=headers,
+            json={"student_ids": [str(x) for x in student_ids]},
+        )
+        assert repeated.status_code == 200
+        assert repeated.json()["newly_enrolled_count"] == 0
+        assert repeated.json()["already_enrolled_count"] == 2
+        listing = client.get(f"/api/v1/exams/{exam_id}/enrollments", headers=headers)
+        assert listing.status_code == 200
+        assert len(listing.json()["items"]) == 2
+
+    with psycopg.connect(test_database_url) as connection:
+        count = connection.execute(
+            "SELECT COUNT(*) FROM exam_enrollments WHERE exam_id = %s AND status = 'enrolled'",
+            (exam_id,),
+        ).fetchone()[0]
+        audit = connection.execute(
+            """SELECT details FROM audit_logs
+               WHERE actor_id = %s AND action = 'exam.students.enrolled'
+               ORDER BY created_at DESC LIMIT 1""",
+            (user_id,),
+        ).fetchone()[0]
+    assert count == 2
+    assert audit["newly_enrolled_count"] == 0
