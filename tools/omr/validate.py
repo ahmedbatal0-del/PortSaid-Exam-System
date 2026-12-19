@@ -104,6 +104,18 @@ def main() -> int:
         row["status"] = status
         row["predicted_answer"] = row.get("predicted_answer", "").strip().upper()
         row["marked_options"] = ";".join(sorted(options(row.get("marked_options", ""))))
+        predicted_marks = options(row["marked_options"])
+        if status == "ANSWER":
+            if not row["predicted_answer"]:
+                raise ValueError(f"ANSWER prediction requires predicted_answer for {key}")
+            if predicted_marks != {row["predicted_answer"]}:
+                raise ValueError(f"ANSWER prediction must mark exactly predicted_answer for {key}")
+        elif row["predicted_answer"]:
+            raise ValueError(f"Only ANSWER predictions may contain predicted_answer for {key}")
+        if status == "BLANK" and predicted_marks:
+            raise ValueError(f"BLANK prediction cannot contain marked options for {key}")
+        if status == "MULTIPLE" and len(predicted_marks) < 2:
+            raise ValueError(f"MULTIPLE prediction requires at least two marked options for {key}")
         if key in predictions:
             raise ValueError(f"Duplicate prediction row: {key}")
         predictions[key] = row
