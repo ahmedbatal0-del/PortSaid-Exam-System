@@ -1627,3 +1627,109 @@ def test_omr_grading_requires_completed_run_and_resolved_review_queue(test_datab
         (1, "B", None, None, False),
         (2, None, "A", reviewer_id, True),
     ]
+
+
+
+def test_results_csv_export_requires_publication_and_admin_role(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية تصدير اصطناعية"),
+        ).fetchone()[0]
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"EXP-{uuid.uuid4().hex[:12]}", "طالب اختبار التصدير", faculty_id),
+        ).fetchone()[0]
+        admin_password = "synthetic-export-admin-password"
+        admin_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (f"export-admin-{uuid.uuid4().hex}", hash_password(admin_password), "Export Admin"),
+        ).fetchone()[0]
+        reviewer_password = "synthetic-export-reviewer-password"
+        reviewer_username = f"export-reviewer-{uuid.uuid4().hex}"
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role, faculty_id)
+               VALUES (%s, %s, %s, 'reviewer', %s)""",
+            (reviewer_username, hash_password(reviewer_password), "Export Reviewer", faculty_id),
+        )
+        exam_id = connection.execute(
+            """INSERT INTO exams
+               (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                total_marks, question_count, status)
+               VALUES (%s, 'Export Course', 'Export Test Exam', CURRENT_DATE, 60, 20, 2, 'closed')
+               RETURNING id""",
+            (faculty_id,),
+        ).fetchone()[0]
+        connection.execute(
+            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+            (exam_id, student_id),
+        )
+        sheet_id = connection.execute(
+            """INSERT INTO answer_sheets (exam_id, student_id, status)
+               VALUES (%s, %s, 'graded') RETURNING id""",
+            (exam_id, student_id),
+        ).fetchone()[0]
+        connection.execute(
+            """INSERT INTO exam_results
+               (answer_sheet_id, student_id, exam_id, score, max_score, grading_version,
+                workflow_status, prepared_by, prepared_at)
+               VALUES (%s, %s, %s, 15, 20, 'test-v1', 'draft', %s, NOW())""",
+            (sheet_id, student_id, exam_id, admin_id),
+        )
+        admin_username = connection.execute(
+            "SELECT username FROM users WHERE id=%s", (admin_id,)
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        admin_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": admin_username, "password": admin_password},
+        )
+        admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+        blocked = client.get(
+            f"/api/v1/exams/{exam_id}/results/export.csv", headers=admin_headers
+        )
+        assert blocked.status_code == 409
+
+        reviewer_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": reviewer_username, "password": reviewer_password},
+        )
+        reviewer_headers = {"Authorization": f"Bearer {reviewer_login.json()['access_token']}"}
+        forbidden = client.get(
+            f"/api/v1/exams/{exam_id}/results/export.csv", headers=reviewer_headers
+        )
+        assert forbidden.status_code == 403
+
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute("UPDATE exams SET status='published' WHERE id=%s", (exam_id,))
+            connection.execute(
+                """UPDATE exam_results
+                   SET workflow_status='published', published_by=%s, published_at=NOW()
+                   WHERE exam_id=%s""",
+                (admin_id, exam_id),
+            )
+
+        exported = client.get(
+            f"/api/v1/exams/{exam_id}/results/export.csv", headers=admin_headers
+        )
+        assert exported.status_code == 200
+        assert exported.headers["content-type"].startswith("text/csv")
+        assert "attachment;" in exported.headers["content-disposition"]
+        assert exported.content.startswith(b"\xef\xbb\xbf")
+        assert "طالب اختبار التصدير" in exported.content.decode("utf-8-sig")
+        assert "75.00" in exported.content.decode("utf-8-sig")
+
+    with psycopg.connect(test_database_url) as connection:
+        audit = connection.execute(
+            """SELECT details FROM audit_logs
+               WHERE actor_id=%s AND action='exam.results.exported'
+                 AND entity_id=%s ORDER BY created_at DESC LIMIT 1""",
+            (admin_id, exam_id),
+        ).fetchone()
+    assert audit is not None
+    assert audit[0]["format"] == "csv"
+    assert audit[0]["row_count"] == 1
