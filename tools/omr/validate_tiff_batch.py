@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Preflight and run OMR on a folder of single-page TIFF scans.
+"""Preflight a folder of TIFF scans and optionally run OMR.
 
 Multi-page TIFF is deliberately rejected: the current OMR engine reads one
-image page per path and must not silently ignore later pages.
+image page per path and must not silently ignore later pages. TIFF preflight
+can run without a layout; OMR inference requires a reviewed matching layout.
 """
 from __future__ import annotations
 
@@ -51,8 +52,8 @@ def inspect_tiff(path: Path) -> dict[str, Any]:
 
 def process_directory(
     input_dir: Path,
-    layout_path: Path,
-    output_csv: Path,
+    layout_path: Path | None,
+    output_csv: Path | None,
     report_json: Path,
     *,
     dark_pixel_threshold: int = 160,
@@ -61,10 +62,12 @@ def process_directory(
     register_page: bool = False,
     dpi: int = 300,
 ) -> int:
-    """Process all TIFF files; return 1 if any file fails preflight/read."""
+    """Preflight all TIFFs; optionally run OMR. Return 1 if any file fails."""
     if not input_dir.is_dir():
         raise ValueError(f"Input directory does not exist: {input_dir}")
-    layout = load_layout(layout_path)
+    if (layout_path is None) != (output_csv is None):
+        raise ValueError("Provide both --layout and --out to run OMR, or neither for TIFF preflight only")
+    layout = load_layout(layout_path) if layout_path is not None else None
     files = sorted(
         (p for p in input_dir.iterdir()
          if p.is_file() and p.suffix.lower() in {".tif", ".tiff"}),
@@ -91,55 +94,61 @@ def process_directory(
                 raise ValueError("OpenCV could not decode TIFF as grayscale")
             if image.shape[1] != metadata["width"] or image.shape[0] != metadata["height"]:
                 raise ValueError("Pillow/OpenCV dimensions do not match")
-            rows = analyze_image(
-                path, layout, sheet_id,
-                dark_pixel_threshold, mark_ratio_min, min_margin,
-                register_page, dpi, None,
-            )
             result["metadata"] = metadata
-            result["question_rows"] = len(rows)
-            result["omr_status_counts"] = {
-                status: sum(1 for row in rows if row["status"] == status)
-                for status in ("ANSWER", "BLANK", "MULTIPLE", "REVIEW")
-            }
-            all_rows.extend({"input_file": path.name, **row} for row in rows)
+            result["opencv_grayscale_read"] = True
+            if layout is not None:
+                rows = analyze_image(
+                    path, layout, sheet_id,
+                    dark_pixel_threshold, mark_ratio_min, min_margin,
+                    register_page, dpi, None,
+                )
+                result["question_rows"] = len(rows)
+                result["omr_status_counts"] = {
+                    status: sum(1 for row in rows if row["status"] == status)
+                    for status in ("ANSWER", "BLANK", "MULTIPLE", "REVIEW")
+                }
+                all_rows.extend({"input_file": path.name, **row} for row in rows)
         except (OSError, ValueError, UnidentifiedImageError, cv2.error) as exc:
             failures += 1
             reason = str(exc)
             result["status"] = "failed"
             result["error"] = reason
-            for question in layout["questions"]:
-                all_rows.append({
-                    "input_file": path.name,
-                    "sheet_id": sheet_id,
-                    "question_no": str(question["question_no"]),
-                    "predicted_answer": "",
-                    "status": "REVIEW",
-                    "confidence": "0.0000",
-                    "review_reason": reason,
-                    "marked_options": "",
-                })
+            if layout is not None:
+                for question in layout["questions"]:
+                    all_rows.append({
+                        "input_file": path.name,
+                        "sheet_id": sheet_id,
+                        "question_no": str(question["question_no"]),
+                        "predicted_answer": "",
+                        "status": "REVIEW",
+                        "confidence": "0.0000",
+                        "review_reason": reason,
+                        "marked_options": "",
+                    })
         file_results.append(result)
 
-    output_csv.parent.mkdir(parents=True, exist_ok=True)
-    with output_csv.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
-        writer.writeheader()
-        writer.writerows(all_rows)
+    if output_csv is not None:
+        output_csv.parent.mkdir(parents=True, exist_ok=True)
+        with output_csv.open("w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
+            writer.writeheader()
+            writer.writerows(all_rows)
 
     report = {
         "dataset_type": "SYNTHETIC_OR_AUTHORIZED_LOCAL_TEST_ONLY",
         "input_directory": str(input_dir),
         "file_count": len(files),
         "failed_file_count": failures,
+        "omr_executed": layout is not None,
         "question_row_count": len(all_rows),
         "all_files_passed_preflight": failures == 0,
         "files": file_results,
         "limitations": [
             "Only single-page TIFF files are accepted.",
             "Multi-page TIFF is rejected; no page is silently skipped.",
+            "Without --layout and --out, this is TIFF/OpenCV preflight only.",
             "A readable TIFF and generated CSV do not establish OMR accuracy.",
-            "Review the CSV and compare predictions with an independent mark reference.",
+            "Review OMR output against an independent mark reference.",
         ],
     }
     report_json.parent.mkdir(parents=True, exist_ok=True)
@@ -147,21 +156,22 @@ def process_directory(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    csv_note = f"; CSV: {output_csv}" if output_csv is not None else "; OMR not run (no layout)"
     print(
         f"Files: {len(files)}; failed: {failures}; "
-        f"question rows: {len(all_rows)}; CSV: {output_csv}; report: {report_json}"
+        f"report: {report_json}{csv_note}"
     )
     return 1 if failures else 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Preflight and run OMR on a folder of single-page TIFF scans."
+        description="Preflight TIFF files; optionally run OMR with a reviewed layout."
     )
     parser.add_argument("--input-dir", required=True, type=Path)
-    parser.add_argument("--layout", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path, help="Combined predictions CSV")
-    parser.add_argument("--report", type=Path, help="JSON preflight report")
+    parser.add_argument("--layout", type=Path, help="Reviewed layout matching the scanned synthetic sheet")
+    parser.add_argument("--out", type=Path, help="Combined predictions CSV; requires --layout")
+    parser.add_argument("--report", required=True, type=Path, help="JSON preflight report")
     parser.add_argument("--dark-pixel-threshold", type=int, default=160)
     parser.add_argument("--mark-ratio-min", type=float, default=0.18)
     parser.add_argument("--min-margin", type=float, default=0.06)
@@ -170,9 +180,8 @@ def main() -> int:
     args = parser.parse_args()
     if not 0 <= args.dark_pixel_threshold <= 255:
         raise ValueError("--dark-pixel-threshold must be 0..255")
-    report = args.report or args.out.with_suffix(".report.json")
     return process_directory(
-        args.input_dir, args.layout, args.out, report,
+        args.input_dir, args.layout, args.out, args.report,
         dark_pixel_threshold=args.dark_pixel_threshold,
         mark_ratio_min=args.mark_ratio_min,
         min_margin=args.min_margin,
