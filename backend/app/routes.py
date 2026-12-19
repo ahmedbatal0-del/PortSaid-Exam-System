@@ -33,6 +33,7 @@ from .schemas import (
     AnswerSheetIdentityCreate,
     AnswerSheetTemplateCreate,
     ExamCreate,
+    ExamEnrollmentCreate,
     ExamStatusUpdate,
     FacultyCreate,
     ManualGradeCreate,
@@ -2216,3 +2217,127 @@ def manually_grade_exam(
         ) from exc
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not grade answer sheet") from exc
+
+
+@router.post("/exams/{exam_id}/enrollments", status_code=200)
+def enroll_students_in_exam(
+    exam_id: UUID,
+    payload: ExamEnrollmentCreate,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin")),
+):
+    """Register active students for one approved/open exam in a single transaction."""
+    student_ids = payload.student_ids
+    if len(set(student_ids)) != len(student_ids):
+        raise HTTPException(status_code=422, detail="Student IDs must be unique")
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, faculty_id, status FROM exams WHERE id = %s FOR UPDATE",
+                (exam_id,),
+            )
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            if exam["status"] not in ("approved", "open"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Students can only be enrolled in approved or open exams",
+                )
+            cur.execute(
+                """SELECT id FROM students
+                   WHERE id = ANY(%s) AND faculty_id = %s AND is_active = TRUE""",
+                (student_ids, exam["faculty_id"]),
+            )
+            valid_ids = {row["id"] for row in cur.fetchall()}
+            if valid_ids != set(student_ids):
+                raise HTTPException(
+                    status_code=422,
+                    detail="One or more students are inactive, unknown, or belong to another faculty",
+                )
+            cur.execute(
+                """SELECT student_id FROM exam_enrollments
+                   WHERE exam_id = %s AND student_id = ANY(%s) AND status = 'enrolled'""",
+                (exam_id, student_ids),
+            )
+            already_enrolled = {row["student_id"] for row in cur.fetchall()}
+            cur.executemany(
+                """INSERT INTO exam_enrollments
+                       (exam_id, student_id, status, enrolled_by)
+                   VALUES (%s, %s, 'enrolled', %s)
+                   ON CONFLICT (exam_id, student_id) DO UPDATE
+                   SET status = 'enrolled', enrolled_by = EXCLUDED.enrolled_by,
+                       enrolled_at = NOW(), updated_at = NOW()
+                   WHERE exam_enrollments.status = 'withdrawn'""",
+                [
+                    (exam_id, student_id, user["id"])
+                    for student_id in student_ids
+                    if student_id not in already_enrolled
+                ],
+            )
+            newly_enrolled = len(student_ids) - len(already_enrolled)
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, 'exam.students.enrolled', 'exam', %s, %s)""",
+                (
+                    user["id"],
+                    exam_id,
+                    Jsonb({
+                        "requested_count": len(student_ids),
+                        "newly_enrolled_count": newly_enrolled,
+                        "already_enrolled_count": len(already_enrolled),
+                    }),
+                ),
+            )
+        return {
+            "exam_id": exam_id,
+            "requested_count": len(student_ids),
+            "newly_enrolled_count": newly_enrolled,
+            "already_enrolled_count": len(already_enrolled),
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Exam enrollment failed for exam %s", exam_id)
+        raise HTTPException(status_code=503, detail="Could not enroll students") from exc
+
+
+@router.get("/exams/{exam_id}/enrollments")
+def list_exam_enrollments(
+    exam_id: UUID,
+    status: str = Query(default="enrolled", pattern="^(enrolled|withdrawn|all)$"),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT faculty_id FROM exams WHERE id = %s", (exam_id,))
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            conditions = ["ee.exam_id = %s"]
+            params = [exam_id]
+            if status != "all":
+                conditions.append("ee.status = %s")
+                params.append(status)
+            params.extend([limit, offset])
+            cur.execute(
+                f"""SELECT ee.id, ee.exam_id, ee.student_id, s.student_code,
+                           s.full_name, s.academic_year, ee.status, ee.enrolled_at
+                    FROM exam_enrollments ee
+                    JOIN students s ON s.id = ee.student_id
+                    WHERE {' AND '.join(conditions)}
+                    ORDER BY s.student_code
+                    LIMIT %s OFFSET %s""",
+                params,
+            )
+            records = cur.fetchall()
+            return {"exam_id": exam_id, "status_filter": status, "items": records,
+                    "limit": limit, "offset": offset}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Could not list exam enrollments for %s", exam_id)
+        raise HTTPException(status_code=503, detail="Could not list exam enrollments") from exc
