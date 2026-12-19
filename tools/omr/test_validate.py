@@ -83,6 +83,43 @@ class ValidationCliTests(unittest.TestCase):
         self.assertEqual(summary["datasets"]["SYNTHETIC"]["question_exact_matches"], 0)
         self.assertEqual(summary["datasets"]["SYNTHETIC"]["question_exact_match_rate"], 0.0)
 
+
+    def test_answer_prediction_requires_matching_marked_option(self):
+        refs = [{"sheet_id":"S1","question_no":"1","reference_status":"ANSWER",
+                 "reference_answer":"A","reference_marked_options":"A","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC"}]
+        preds = [{"sheet_id":"S1","question_no":"1","predicted_answer":"A","status":"ANSWER",
+                  "confidence":"0.8","marked_options":"B"}]
+        result, _ = self.run_cli(refs, preds)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("must mark exactly predicted_answer", result.stderr)
+
+    def test_blank_prediction_cannot_contain_marked_options(self):
+        refs = [{"sheet_id":"S1","question_no":"1","reference_status":"BLANK",
+                 "reference_answer":"","reference_marked_options":"","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC"}]
+        preds = [{"sheet_id":"S1","question_no":"1","predicted_answer":"","status":"BLANK",
+                  "confidence":"0","marked_options":"A"}]
+        result, _ = self.run_cli(refs, preds)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("BLANK prediction cannot contain", result.stderr)
+
+    def test_multiple_prediction_requires_two_marked_options(self):
+        refs = [{"sheet_id":"S1","question_no":"1","reference_status":"MULTIPLE",
+                 "reference_answer":"","reference_marked_options":"A;B","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC"}]
+        preds = [{"sheet_id":"S1","question_no":"1","predicted_answer":"","status":"MULTIPLE",
+                  "confidence":"0","marked_options":"A"}]
+        result, _ = self.run_cli(refs, preds)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("MULTIPLE prediction requires", result.stderr)
+
+    def test_non_answer_prediction_cannot_include_answer(self):
+        refs = [{"sheet_id":"S1","question_no":"1","reference_status":"REVIEW",
+                 "reference_answer":"","reference_marked_options":"","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC"}]
+        preds = [{"sheet_id":"S1","question_no":"1","predicted_answer":"A","status":"REVIEW",
+                  "confidence":"0.1","marked_options":"A"}]
+        result, _ = self.run_cli(refs, preds)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Only ANSWER predictions", result.stderr)
+
     def test_review_reference_not_in_exact_match_denominator(self):
         refs = [{"sheet_id":"S1","question_no":"1","reference_status":"REVIEW",
                  "reference_answer":"","reference_marked_options":"","option_labels":"A;B;C;D","dataset_type":"SYNTHETIC"}]
