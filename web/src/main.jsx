@@ -77,7 +77,11 @@ function App() {
     });
     const body = await response.json().catch(() => ({}));
     if (response.status === 401 && path !== '/api/v1/auth/token') { sessionStorage.removeItem('exam_access_token'); setToken(''); }
-    if (!response.ok) throw new Error(body.detail || 'تعذر تنفيذ الطلب');
+    if (!response.ok) {
+      const detail = body.detail;
+      const message = typeof detail === 'string' ? detail : (detail?.message || (detail ? JSON.stringify(detail) : 'تعذر تنفيذ الطلب'));
+      throw new Error(message);
+    }
     return body;
   }
 
@@ -550,9 +554,10 @@ function App() {
               <div className="quality-metric"><small>إعداد</small><strong>{selectedResult.prepared_by ? 'مسجل' : '—'}</strong></div>
               <div className="quality-metric"><small>المراجعة والاعتماد</small><strong>{selectedResult.reviewed_by && selectedResult.approved_by ? 'مكتملان' : 'غير مكتمل'}</strong></div>
             </div>
-            <DataTable headers={['السؤال','قراءة OMR','الإجابة بعد المراجعة','الإجابة النموذجية','صحيح؟','الدرجة']} rows={(selectedResult.answers || []).map(answer=>[
+            <DataTable headers={['السؤال','قراءة OMR','قرار المراجع','الإجابة المحتسبة','الإجابة النموذجية','صحيح؟','الدرجة']} rows={(selectedResult.answers || []).map(answer=>[
               answer.question_number, answer.detected_answer || '—',
               answer.reviewed_answer === '' ? 'فارغ' : (answer.reviewed_answer || '—'),
+              answer.answer === '' ? 'فارغ' : (answer.answer || '—'),
               answer.correct_answer || '—', answer.is_correct ? 'نعم' : 'لا',
               `${answer.marks_awarded ?? 0} / ${answer.max_marks ?? 0}`
             ])}/>
