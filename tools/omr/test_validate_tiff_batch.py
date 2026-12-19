@@ -31,7 +31,18 @@ class TiffBatchTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_single_page_tiff_is_processed_and_reported(self):
+    def test_single_page_tiff_preflight_without_layout(self):
+        Image.new("L", (200, 200), 255).save(self.scans / "scan-01.tiff", format="TIFF")
+        code = process_directory(self.scans, None, None, self.report)
+        self.assertEqual(code, 0)
+        data = json.loads(self.report.read_text(encoding="utf-8"))
+        self.assertTrue(data["all_files_passed_preflight"])
+        self.assertFalse(data["omr_executed"])
+        self.assertTrue(data["files"][0]["opencv_grayscale_read"])
+        self.assertEqual(data["files"][0]["metadata"]["page_count"], 1)
+        self.assertFalse(self.out.exists())
+
+    def test_single_page_tiff_can_run_omr_with_layout(self):
         Image.new("L", (200, 200), 255).save(self.scans / "scan-01.tiff", format="TIFF")
         code = process_directory(self.scans, self.layout, self.out, self.report)
         self.assertEqual(code, 0)
@@ -41,8 +52,7 @@ class TiffBatchTests(unittest.TestCase):
         self.assertEqual(rows[0]["sheet_id"], "TIFF-02-001")
         self.assertEqual(rows[0]["status"], "BLANK")
         data = json.loads(self.report.read_text(encoding="utf-8"))
-        self.assertTrue(data["all_files_passed_preflight"])
-        self.assertEqual(data["files"][0]["metadata"]["page_count"], 1)
+        self.assertTrue(data["omr_executed"])
 
     def test_multipage_tiff_is_rejected_without_silent_first_page_processing(self):
         first = Image.new("L", (100, 100), 255)
