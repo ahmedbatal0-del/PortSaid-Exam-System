@@ -2108,6 +2108,13 @@ def manually_grade_exam(
                     detail="Student is inactive, unknown, or belongs to another faculty",
                 )
             cur.execute(
+                """SELECT 1 FROM exam_enrollments
+                   WHERE exam_id = %s AND student_id = %s AND status = 'enrolled'""",
+                (exam_id, payload.student_id),
+            )
+            if not cur.fetchone():
+                raise HTTPException(status_code=409, detail="Student must be enrolled in this exam before grading")
+            cur.execute(
                 """SELECT 1 FROM exam_results
                    WHERE exam_id = %s AND student_id = %s""",
                 (exam_id, payload.student_id),
