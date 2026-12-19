@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import psycopg
+from psycopg.rows import dict_row
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
@@ -19,7 +20,7 @@ router = APIRouter(
 
 
 def connect():
-    return psycopg.connect(settings.database_url, row_factory=psycopg.rows.dict_row)
+    return psycopg.connect(settings.database_url, row_factory=dict_row)
 
 
 class WorkflowNote(BaseModel):
@@ -387,11 +388,14 @@ def publish_exam_results(
             cur.execute(
                 """SELECT COUNT(*) AS result_count,
                           COUNT(*) FILTER (WHERE workflow_status='approved') AS approved_count,
-                          COUNT(*) FILTER (WHERE workflow_status <> 'approved') AS not_approved_count
+                          COUNT(*) FILTER (WHERE workflow_status <> 'approved') AS not_approved_count,
+                          COUNT(*) FILTER (WHERE approved_by=%s) AS approved_by_publisher
                    FROM exam_results WHERE exam_id=%s""",
-                (exam_id,),
+                (user["id"], exam_id),
             )
             counts = cur.fetchone()
+            if counts["approved_by_publisher"]:
+                raise HTTPException(status_code=403, detail="Publisher must be independent from the approver")
             if enrolled == 0 or counts["result_count"] != enrolled or counts["approved_count"] != enrolled:
                 raise HTTPException(
                     status_code=409,
