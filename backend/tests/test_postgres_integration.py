@@ -430,6 +430,27 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
                VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
             (username, hash_password(password), "Synthetic Grader"),
         ).fetchone()[0]
+        review_username = f"reviewer-{uuid.uuid4().hex}"
+        review_password = "synthetic-review-password"
+        review_user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role, faculty_id)
+               VALUES (%s, %s, %s, 'reviewer', %s) RETURNING id""",
+            (review_username, hash_password(review_password), "Independent Reviewer", faculty_id),
+        ).fetchone()[0]
+        approver_username = f"approver-{uuid.uuid4().hex}"
+        approver_password = "synthetic-approve-password"
+        approver_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (approver_username, hash_password(approver_password), "Independent Approver"),
+        ).fetchone()[0]
+        publisher_username = f"publisher-{uuid.uuid4().hex}"
+        publisher_password = "synthetic-publish-password"
+        publisher_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'university_admin') RETURNING id""",
+            (publisher_username, hash_password(publisher_password), "Independent Publisher"),
+        ).fetchone()[0]
         exam_id = connection.execute(
             """INSERT INTO exams
                    (faculty_id, course_name, exam_title, exam_date, duration_minutes,
@@ -438,6 +459,10 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
                RETURNING id""",
             (faculty_id, "مقرر اصطناعي", "امتحان تصحيح تجريبي"),
         ).fetchone()[0]
+        connection.execute(
+            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+            (exam_id, student_id),
+        )
 
     with TestClient(app) as client:
         login = client.post(
@@ -522,9 +547,54 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
         )
         assert duplicate.status_code == 409
 
+        review_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": review_username, "password": review_password},
+        )
+        review_headers = {"Authorization": f"Bearer {review_login.json()['access_token']}"}
+        reviewed_result = client.post(
+            f"/api/v1/exam-results/{graded.json()['result_id']}/review",
+            headers=review_headers,
+            json={"note": "Independent synthetic review"},
+        )
+        assert reviewed_result.status_code == 200
+        assert reviewed_result.json()["workflow_status"] == "reviewed"
+
+        approver_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": approver_username, "password": approver_password},
+        )
+        approver_headers = {"Authorization": f"Bearer {approver_login.json()['access_token']}"}
+        approved_result = client.post(
+            f"/api/v1/exam-results/{graded.json()['result_id']}/approve",
+            headers=approver_headers,
+            json={"note": "Independent synthetic approval"},
+        )
+        assert approved_result.status_code == 200
+        assert approved_result.json()["workflow_status"] == "approved"
+
+        publisher_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": publisher_username, "password": publisher_password},
+        )
+        publisher_headers = {"Authorization": f"Bearer {publisher_login.json()['access_token']}"}
+        published = client.post(
+            f"/api/v1/exams/{exam_id}/publish-results",
+            headers=publisher_headers,
+        )
+        assert published.status_code == 200
+        assert published.json()["published_count"] == 1
+        published_list = client.get(
+            f"/api/v1/exams/{exam_id}/results?status=published",
+            headers=publisher_headers,
+        )
+        assert published_list.status_code == 200
+        assert len(published_list.json()["items"]) == 1
+
     with psycopg.connect(test_database_url) as connection:
         result = connection.execute(
-            """SELECT score, max_score, verified_by, published_at
+            """SELECT score, max_score, verified_by, published_at,
+                      workflow_status, prepared_by, reviewed_by, approved_by, published_by
                FROM exam_results WHERE exam_id = %s AND student_id = %s""",
             (exam_id, student_id),
         ).fetchone()
@@ -542,8 +612,13 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
 
     assert result[0] == Decimal("5.25")
     assert result[1] == Decimal("10.00")
-    assert result[2] == reviewer_id
-    assert result[3] is None
+    assert result[2] is None
+    assert result[3] is not None
+    assert result[4] == "published"
+    assert result[5] == reviewer_id
+    assert result[6] == review_user_id
+    assert result[7] == approver_id
+    assert result[8] == publisher_id
     assert [(row[0], row[1], row[2]) for row in reviewed] == [
         (1, "B", reviewer_id),
         (2, "C", reviewer_id),
@@ -1402,3 +1477,340 @@ def test_exam_enrollment_is_faculty_scoped_idempotent_and_audited(
         ).fetchone()[0]
     assert count == 2
     assert audit["newly_enrolled_count"] == 0
+
+
+
+def test_omr_grading_requires_completed_run_and_resolved_review_queue(test_database_url, monkeypatch):
+    from psycopg.types.json import Jsonb
+
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية OMR اصطناعية"),
+        ).fetchone()[0]
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"OMR-{uuid.uuid4().hex[:12]}", "طالب OMR اصطناعي", faculty_id),
+        ).fetchone()[0]
+        grader_username = f"omr-grader-{uuid.uuid4().hex}"
+        grader_password = "synthetic-omr-grader-password"
+        grader_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (grader_username, hash_password(grader_password), "OMR Grade Preparer"),
+        ).fetchone()[0]
+        reviewer_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role, faculty_id)
+               VALUES (%s, %s, %s, 'reviewer', %s) RETURNING id""",
+            (f"omr-reviewer-{uuid.uuid4().hex}", hash_password("synthetic-review-password"),
+             "OMR Reviewer", faculty_id),
+        ).fetchone()[0]
+        layout = {
+            "questions": [
+                {"question_no": 1, "options": ["A", "B", "C", "D"]},
+                {"question_no": 2, "options": ["A", "B", "C", "D"]},
+            ]
+        }
+        template_id = connection.execute(
+            """INSERT INTO answer_sheet_templates
+               (template_code, version, display_name, page_width_mm, page_height_mm,
+                orientation, reference_dpi, layout, layout_sha256, status,
+                created_by, approved_by, approved_at)
+               VALUES (%s, 1, %s, 210, 297, 'portrait', 300, %s, %s,
+                       'approved', %s, %s, NOW()) RETURNING id""",
+            (f"OMR-{uuid.uuid4().hex[:8]}", "Synthetic OMR template",
+             Jsonb(layout), "a" * 64, grader_id, grader_id),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+               (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                total_marks, question_count, answer_key, status, answer_sheet_template_id)
+               VALUES (%s, 'OMR Course', 'OMR Integration Exam', CURRENT_DATE,
+                       60, 10, 2, %s, 'closed', %s) RETURNING id""",
+            (faculty_id, Jsonb({"1": "B", "2": "A"}), template_id),
+        ).fetchone()[0]
+        connection.execute(
+            "INSERT INTO exam_question_marks (exam_id, question_number, marks) VALUES (%s, 1, 5), (%s, 2, 5)",
+            (exam_id, exam_id),
+        )
+        connection.execute(
+            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+            (exam_id, student_id),
+        )
+        sheet_id = connection.execute(
+            """INSERT INTO answer_sheets (exam_id, student_id, template_id, status)
+               VALUES (%s, %s, %s, 'received') RETURNING id""",
+            (exam_id, student_id, template_id),
+        ).fetchone()[0]
+        run_id = connection.execute(
+            """INSERT INTO omr_processing_runs
+               (answer_sheet_id, template_id, template_layout_sha256, image_sha256,
+                engine_version, processing_status, question_count, started_by, completed_at)
+               VALUES (%s, %s, %s, %s, 'synthetic-test-v1', 'review_required', 2, %s, NOW())
+               RETURNING id""",
+            (sheet_id, template_id, "a" * 64, "b" * 64, grader_id),
+        ).fetchone()[0]
+        question_one_id = connection.execute(
+            """INSERT INTO omr_question_results
+               (run_id, question_number, predicted_answer, confidence, result_status)
+               VALUES (%s, 1, 'B', 0.99, 'ANSWER') RETURNING id""",
+            (run_id,),
+        ).fetchone()[0]
+        question_two_id = connection.execute(
+            """INSERT INTO omr_question_results
+               (run_id, question_number, predicted_answer, confidence, result_status, review_reason)
+               VALUES (%s, 2, NULL, 0.50, 'MULTIPLE', 'Synthetic ambiguous marks') RETURNING id""",
+            (run_id,),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": grader_username, "password": grader_password},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        pending = client.post(f"/api/v1/exams/{exam_id}/omr-grades", headers=headers)
+        assert pending.status_code == 409
+
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute(
+                "UPDATE omr_processing_runs SET processing_status='completed' WHERE id=%s",
+                (run_id,),
+            )
+        unresolved = client.post(f"/api/v1/exams/{exam_id}/omr-grades", headers=headers)
+        assert unresolved.status_code == 409
+        assert unresolved.json()["detail"] == "Question 2 still requires human review"
+
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute(
+                """UPDATE omr_question_results
+                   SET reviewed_answer='A', reviewed_by=%s, reviewed_at=NOW()
+                   WHERE id=%s""",
+                (reviewer_id, question_two_id),
+            )
+
+        prepared = client.post(f"/api/v1/exams/{exam_id}/omr-grades", headers=headers)
+        assert prepared.status_code == 201
+        assert prepared.json()["created_count"] == 1
+        assert prepared.json()["published"] is False
+        results = client.get(
+            f"/api/v1/exams/{exam_id}/results?status=draft",
+            headers=headers,
+        )
+        assert results.status_code == 200
+        assert len(results.json()["items"]) == 1
+        assert results.json()["items"][0]["score"] == 10
+
+    with psycopg.connect(test_database_url) as connection:
+        result = connection.execute(
+            """SELECT score, workflow_status, prepared_by, published_at
+               FROM exam_results WHERE exam_id=%s AND student_id=%s""",
+            (exam_id, student_id),
+        ).fetchone()
+        sheet_status = connection.execute(
+            "SELECT status FROM answer_sheets WHERE id=%s", (sheet_id,)
+        ).fetchone()[0]
+        scan_provenance = connection.execute(
+            """SELECT question_number, detected_answer, reviewed_answer,
+                      reviewed_by, is_ambiguous
+               FROM scanned_answers WHERE answer_sheet_id=%s ORDER BY question_number""",
+            (sheet_id,),
+        ).fetchall()
+    assert result[0] == Decimal("10.00")
+    assert result[1] == "draft"
+    assert result[2] == grader_id
+    assert result[3] is None
+    assert sheet_status == "reviewed"
+    assert [(row[0], row[1], row[2], row[3], row[4]) for row in scan_provenance] == [
+        (1, "B", None, None, False),
+        (2, None, "A", reviewer_id, True),
+    ]
+
+
+
+def test_results_csv_export_requires_publication_and_admin_role(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية تصدير اصطناعية"),
+        ).fetchone()[0]
+        student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"EXP-{uuid.uuid4().hex[:12]}", "طالب اختبار التصدير", faculty_id),
+        ).fetchone()[0]
+        admin_password = "synthetic-export-admin-password"
+        admin_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (f"export-admin-{uuid.uuid4().hex}", hash_password(admin_password), "Export Admin"),
+        ).fetchone()[0]
+        reviewer_password = "synthetic-export-reviewer-password"
+        reviewer_username = f"export-reviewer-{uuid.uuid4().hex}"
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role, faculty_id)
+               VALUES (%s, %s, %s, 'reviewer', %s)""",
+            (reviewer_username, hash_password(reviewer_password), "Export Reviewer", faculty_id),
+        )
+        exam_id = connection.execute(
+            """INSERT INTO exams
+               (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                total_marks, question_count, status)
+               VALUES (%s, 'Export Course', 'Export Test Exam', CURRENT_DATE, 60, 20, 2, 'closed')
+               RETURNING id""",
+            (faculty_id,),
+        ).fetchone()[0]
+        connection.execute(
+            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+            (exam_id, student_id),
+        )
+        sheet_id = connection.execute(
+            """INSERT INTO answer_sheets (exam_id, student_id, status)
+               VALUES (%s, %s, 'graded') RETURNING id""",
+            (exam_id, student_id),
+        ).fetchone()[0]
+        connection.execute(
+            """INSERT INTO exam_results
+               (answer_sheet_id, student_id, exam_id, score, max_score, grading_version,
+                workflow_status, prepared_by, prepared_at)
+               VALUES (%s, %s, %s, 15, 20, 'test-v1', 'draft', %s, NOW())""",
+            (sheet_id, student_id, exam_id, admin_id),
+        )
+        admin_username = connection.execute(
+            "SELECT username FROM users WHERE id=%s", (admin_id,)
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        admin_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": admin_username, "password": admin_password},
+        )
+        admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+        blocked = client.get(
+            f"/api/v1/exams/{exam_id}/results/export.csv", headers=admin_headers
+        )
+        assert blocked.status_code == 409
+
+        reviewer_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": reviewer_username, "password": reviewer_password},
+        )
+        reviewer_headers = {"Authorization": f"Bearer {reviewer_login.json()['access_token']}"}
+        forbidden = client.get(
+            f"/api/v1/exams/{exam_id}/results/export.csv", headers=reviewer_headers
+        )
+        assert forbidden.status_code == 403
+
+        with psycopg.connect(test_database_url) as connection:
+            connection.execute("UPDATE exams SET status='published' WHERE id=%s", (exam_id,))
+            connection.execute(
+                """UPDATE exam_results
+                   SET workflow_status='published', published_by=%s, published_at=NOW()
+                   WHERE exam_id=%s""",
+                (admin_id, exam_id),
+            )
+
+        exported = client.get(
+            f"/api/v1/exams/{exam_id}/results/export.csv", headers=admin_headers
+        )
+        assert exported.status_code == 200
+        assert exported.headers["content-type"].startswith("text/csv")
+        assert "attachment;" in exported.headers["content-disposition"]
+        assert exported.content.startswith(b"\xef\xbb\xbf")
+        assert "طالب اختبار التصدير" in exported.content.decode("utf-8-sig")
+        assert "75.00" in exported.content.decode("utf-8-sig")
+
+    with psycopg.connect(test_database_url) as connection:
+        audit = connection.execute(
+            """SELECT details FROM audit_logs
+               WHERE actor_id=%s AND action='exam.results.exported'
+                 AND entity_id=%s ORDER BY created_at DESC LIMIT 1""",
+            (admin_id, exam_id),
+        ).fetchone()
+    assert audit is not None
+    assert audit[0]["format"] == "csv"
+    assert audit[0]["row_count"] == 1
+
+
+
+def test_publication_rejects_approved_result_for_unenrolled_student(test_database_url, monkeypatch):
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    with psycopg.connect(test_database_url) as connection:
+        faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (f"F-{uuid.uuid4().hex[:12]}", "كلية اختبار النشر"),
+        ).fetchone()[0]
+        enrolled_student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"ENR-{uuid.uuid4().hex[:12]}", "طالب مسجل", faculty_id),
+        ).fetchone()[0]
+        unregistered_student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"UNR-{uuid.uuid4().hex[:12]}", "طالب غير مسجل", faculty_id),
+        ).fetchone()[0]
+        publisher_password = "synthetic-publisher-password"
+        publisher_username = f"publisher-{uuid.uuid4().hex}"
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin')""",
+            (publisher_username, hash_password(publisher_password), "Publisher"),
+        )
+        approver_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (f"approver-{uuid.uuid4().hex}", hash_password("synthetic-approver-password"), "Approver"),
+        ).fetchone()[0]
+        exam_id = connection.execute(
+            """INSERT INTO exams
+               (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                total_marks, question_count, status)
+               VALUES (%s, 'Course', 'Publication Integrity Test', CURRENT_DATE, 60, 10, 1, 'closed')
+               RETURNING id""",
+            (faculty_id,),
+        ).fetchone()[0]
+        connection.execute(
+            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+            (exam_id, enrolled_student_id),
+        )
+        sheet_id = connection.execute(
+            """INSERT INTO answer_sheets (exam_id, student_id, status)
+               VALUES (%s, %s, 'graded') RETURNING id""",
+            (exam_id, unregistered_student_id),
+        ).fetchone()[0]
+        connection.execute(
+            """INSERT INTO exam_results
+               (answer_sheet_id, student_id, exam_id, score, max_score, grading_version,
+                workflow_status, prepared_by, prepared_at, reviewed_by, reviewed_at,
+                approved_by, approved_at)
+               VALUES (%s, %s, %s, 8, 10, 'test-v1', 'approved',
+                       %s, NOW(), %s, NOW(), %s, NOW())""",
+            (sheet_id, unregistered_student_id, exam_id, approver_id, approver_id, approver_id),
+        )
+
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/token",
+            data={"username": publisher_username, "password": publisher_password},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        response = client.post(
+            f"/api/v1/exams/{exam_id}/publish-results",
+            headers=headers,
+        )
+        assert response.status_code == 409
+        assert response.json()["detail"]["unregistered_result_count"] == 1
+
+    with psycopg.connect(test_database_url) as connection:
+        status = connection.execute(
+            "SELECT status FROM exams WHERE id=%s", (exam_id,)
+        ).fetchone()[0]
+        result_status = connection.execute(
+            "SELECT workflow_status FROM exam_results WHERE exam_id=%s", (exam_id,)
+        ).fetchone()[0]
+    assert status == "closed"
+    assert result_status == "approved"
