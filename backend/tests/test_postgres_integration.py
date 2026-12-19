@@ -430,6 +430,27 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
                VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
             (username, hash_password(password), "Synthetic Grader"),
         ).fetchone()[0]
+        review_username = f"reviewer-{uuid.uuid4().hex}"
+        review_password = "synthetic-review-password"
+        review_user_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role, faculty_id)
+               VALUES (%s, %s, %s, 'reviewer', %s) RETURNING id""",
+            (review_username, hash_password(review_password), "Independent Reviewer", faculty_id),
+        ).fetchone()[0]
+        approver_username = f"approver-{uuid.uuid4().hex}"
+        approver_password = "synthetic-approve-password"
+        approver_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
+            (approver_username, hash_password(approver_password), "Independent Approver"),
+        ).fetchone()[0]
+        publisher_username = f"publisher-{uuid.uuid4().hex}"
+        publisher_password = "synthetic-publish-password"
+        publisher_id = connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'university_admin') RETURNING id""",
+            (publisher_username, hash_password(publisher_password), "Independent Publisher"),
+        ).fetchone()[0]
         exam_id = connection.execute(
             """INSERT INTO exams
                    (faculty_id, course_name, exam_title, exam_date, duration_minutes,
@@ -438,6 +459,10 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
                RETURNING id""",
             (faculty_id, "مقرر اصطناعي", "امتحان تصحيح تجريبي"),
         ).fetchone()[0]
+        connection.execute(
+            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+            (exam_id, student_id),
+        )
 
     with TestClient(app) as client:
         login = client.post(
@@ -522,9 +547,54 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
         )
         assert duplicate.status_code == 409
 
+        review_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": review_username, "password": review_password},
+        )
+        review_headers = {"Authorization": f"Bearer {review_login.json()['access_token']}"}
+        reviewed_result = client.post(
+            f"/api/v1/exam-results/{graded.json()['result_id']}/review",
+            headers=review_headers,
+            json={"note": "Independent synthetic review"},
+        )
+        assert reviewed_result.status_code == 200
+        assert reviewed_result.json()["workflow_status"] == "reviewed"
+
+        approver_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": approver_username, "password": approver_password},
+        )
+        approver_headers = {"Authorization": f"Bearer {approver_login.json()['access_token']}"}
+        approved_result = client.post(
+            f"/api/v1/exam-results/{graded.json()['result_id']}/approve",
+            headers=approver_headers,
+            json={"note": "Independent synthetic approval"},
+        )
+        assert approved_result.status_code == 200
+        assert approved_result.json()["workflow_status"] == "approved"
+
+        publisher_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": publisher_username, "password": publisher_password},
+        )
+        publisher_headers = {"Authorization": f"Bearer {publisher_login.json()['access_token']}"}
+        published = client.post(
+            f"/api/v1/exams/{exam_id}/publish-results",
+            headers=publisher_headers,
+        )
+        assert published.status_code == 200
+        assert published.json()["published_count"] == 1
+        published_list = client.get(
+            f"/api/v1/exams/{exam_id}/results?status=published",
+            headers=publisher_headers,
+        )
+        assert published_list.status_code == 200
+        assert len(published_list.json()["items"]) == 1
+
     with psycopg.connect(test_database_url) as connection:
         result = connection.execute(
-            """SELECT score, max_score, verified_by, published_at
+            """SELECT score, max_score, verified_by, published_at,
+                      workflow_status, prepared_by, reviewed_by, approved_by, published_by
                FROM exam_results WHERE exam_id = %s AND student_id = %s""",
             (exam_id, student_id),
         ).fetchone()
@@ -542,8 +612,13 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
 
     assert result[0] == Decimal("5.25")
     assert result[1] == Decimal("10.00")
-    assert result[2] == reviewer_id
-    assert result[3] is None
+    assert result[2] is None
+    assert result[3] is not None
+    assert result[4] == "published"
+    assert result[5] == reviewer_id
+    assert result[6] == review_user_id
+    assert result[7] == approver_id
+    assert result[8] == publisher_id
     assert [(row[0], row[1], row[2]) for row in reviewed] == [
         (1, "B", reviewer_id),
         (2, "C", reviewer_id),
