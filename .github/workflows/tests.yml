@@ -56,6 +56,13 @@ jobs:
             --image reports/omr/synthetic-mixed/synthetic_mixed_cases.png \
             --layout reports/omr/synthetic-mixed/synthetic_layout.json \
             --out reports/omr/synthetic-mixed/threshold_diagnostics.csv
+      - name: Generate diagnostic threshold sweep
+        run: |
+          python -m tools.omr.threshold_sweep \
+            --image reports/omr/synthetic-mixed/synthetic_mixed_cases.png \
+            --layout reports/omr/synthetic-mixed/synthetic_layout.json \
+            --reference reports/omr/synthetic-mixed/reference_marks.csv \
+            --out reports/omr/synthetic-mixed/threshold_sweep.json
       - name: Generate local contrast diagnostics
         run: |
           python -m tools.omr.local_contrast_diagnostics \
