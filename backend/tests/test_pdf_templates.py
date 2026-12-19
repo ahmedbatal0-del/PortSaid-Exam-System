@@ -2,7 +2,12 @@ import base64
 
 import pytest
 
-from backend.app.pdf_templates import POINTS_PER_MM, normalized_roi_to_pdf, render_answer_sheet_pdf
+from backend.app.pdf_templates import (
+    POINTS_PER_MM,
+    arabic_visual_text,
+    normalized_roi_to_pdf,
+    render_answer_sheet_pdf,
+)
 
 
 def _template(orientation="portrait", width=210, height=297):
@@ -98,3 +103,26 @@ def test_overlapping_registration_or_answer_regions_are_rejected():
         render_answer_sheet_pdf(
             template=template, qr_png=b"invalid", exam_id="12345678", sheet_id="87654321"
         )
+
+
+
+def test_arabic_text_is_shaped_and_reordered_for_rtl():
+    source = "جامعة بورسعيد"
+    visual = arabic_visual_text(source)
+    assert visual != source
+    assert visual
+
+
+def test_answer_sheet_pdf_embeds_arabic_font_and_renders_arabic_labels():
+    qr_png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/"
+        "l9sAAAAASUVORK5CYII="
+    )
+    pdf = render_answer_sheet_pdf(
+        template=_template(),
+        qr_png=qr_png,
+        exam_id="12345678-1234-1234-1234-123456789012",
+        sheet_id="87654321-4321-4321-4321-210987654321",
+    )
+    assert b"/FontFile2" in pdf
+    assert b"NotoNaskhArabic" in pdf

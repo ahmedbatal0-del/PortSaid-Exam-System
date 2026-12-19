@@ -2,14 +2,61 @@
 from __future__ import annotations
 
 import io
+import os
+from pathlib import Path
 from decimal import Decimal
 from typing import Any
 
 from reportlab.lib import colors
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+
+import arabic_reshaper
+from bidi.algorithm import get_display
 
 POINTS_PER_MM = 72.0 / 25.4
+ARABIC_FONT_NAME = "NotoNaskhArabic"
+ARABIC_FONT_CANDIDATES = (
+    "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoNaskhArabicUI-Regular.ttf",
+)
+
+
+def _arabic_font_path() -> Path:
+    """Resolve the licensed Noto Naskh Arabic font installed by the runtime image."""
+    configured = os.environ.get("ARABIC_FONT_PATH")
+    candidates = ([Path(configured)] if configured else []) + [
+        Path(candidate) for candidate in ARABIC_FONT_CANDIDATES
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise RuntimeError(
+        "Arabic PDF font is unavailable. Install fonts-noto-core or set ARABIC_FONT_PATH."
+    )
+
+
+def _ensure_arabic_font() -> None:
+    if ARABIC_FONT_NAME not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(ARABIC_FONT_NAME, str(_arabic_font_path())))
+
+
+def arabic_visual_text(value: str) -> str:
+    """Shape Arabic glyphs and apply the Unicode bidirectional algorithm for PDF drawing."""
+    if not value:
+        return value
+    return get_display(arabic_reshaper.reshape(str(value)))
+
+
+def _draw_arabic_right(pdf, value: str, x: float, y: float, size: float) -> None:
+    _ensure_arabic_font()
+    pdf.saveState()
+    pdf.setFillColor(colors.black)
+    pdf.setFont(ARABIC_FONT_NAME, size)
+    pdf.drawRightString(x, y, arabic_visual_text(value))
+    pdf.restoreState()
 
 
 def normalized_roi_to_pdf(roi, page_width_pt: float, page_height_pt: float):
@@ -91,15 +138,21 @@ def render_answer_sheet_pdf(*, template, qr_png: bytes, exam_id: str, sheet_id: 
         f"layout-sha256:{template['layout_sha256']}"
     )
 
-    # English fixed labels avoid unsupported Arabic glyphs in built-in Helvetica.
-    # No student name, student code, or raw identity token is printed.
+    # Arabic labels use an embedded Noto Naskh Arabic TrueType font with shaping and RTL.
+    # English references remain left-aligned; no student name/code or raw identity token is printed.
     pdf.setFillColor(colors.black)
     pdf.setFont("Helvetica-Bold", 10)
     pdf.drawString(0.10 * page_width, 0.91 * page_height, "PORT SAID UNIVERSITY")
     pdf.setFont("Helvetica", 8)
-    pdf.drawString(0.10 * page_width, 0.885 * page_height, "ANSWER SHEET")
-    pdf.drawString(0.10 * page_width, 0.86 * page_height, f"EXAM REF: {exam_id[:8].upper()}")
-    pdf.drawString(0.10 * page_width, 0.835 * page_height, f"SHEET REF: {sheet_id[:8].upper()}")
+    pdf.drawString(0.10 * page_width, 0.885 * page_height, "SPORTS SCIENCE FACULTY")
+    pdf.drawString(0.10 * page_width, 0.86 * page_height, "ANSWER SHEET")
+    pdf.drawString(0.10 * page_width, 0.835 * page_height, f"EXAM REF: {exam_id[:8].upper()}")
+    pdf.drawString(0.10 * page_width, 0.81 * page_height, f"SHEET REF: {sheet_id[:8].upper()}")
+
+    _draw_arabic_right(pdf, "جامعة بورسعيد", 0.90 * page_width, 0.91 * page_height, 11)
+    _draw_arabic_right(pdf, "كلية علوم الرياضة", 0.90 * page_width, 0.885 * page_height, 9)
+    _draw_arabic_right(pdf, "ورقة إجابة", 0.90 * page_width, 0.86 * page_height, 9)
+    _draw_arabic_right(pdf, "رقم الامتحان", 0.90 * page_width, 0.835 * page_height, 7)
 
     for marker in layout["fiducials"]:
         x, y, w, h = normalized_roi_to_pdf(marker["roi"], page_width, page_height)
