@@ -1,11 +1,14 @@
 """Integrated OMR grading and staged result approval/publication workflow."""
 
+import csv
+import io
 from decimal import Decimal
 from uuid import UUID
 
 import psycopg
 from psycopg.rows import dict_row
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
@@ -485,3 +488,87 @@ def publish_exam_results(
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not publish exam results") from exc
+
+
+def _csv_safe(value):
+    """Prevent spreadsheet formula execution from user-controlled text cells."""
+    text = "" if value is None else str(value)
+    if text.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + text
+    return text
+
+
+@router.get("/exams/{exam_id}/results/export.csv")
+def export_published_exam_results(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin")),
+):
+    """Export only published results; administrative access and every export are audited."""
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, faculty_id, exam_title, course_name, status FROM exams WHERE id=%s",
+            (exam_id,),
+        )
+        exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+        if exam["status"] != "published":
+            raise HTTPException(status_code=409, detail="Only published exam results can be exported")
+        cur.execute(
+            """SELECT s.student_code, s.full_name, r.score, r.max_score, r.published_at
+               FROM exam_enrollments ee
+               JOIN students s ON s.id=ee.student_id
+               JOIN exam_results r
+                 ON r.exam_id=ee.exam_id AND r.student_id=ee.student_id
+               WHERE ee.exam_id=%s AND ee.status='enrolled'
+                 AND r.workflow_status='published' AND r.published_at IS NOT NULL
+               ORDER BY s.student_code""",
+            (exam_id,),
+        )
+        rows = cur.fetchall()
+        cur.execute(
+            "SELECT COUNT(*) AS enrolled_count FROM exam_enrollments WHERE exam_id=%s AND status='enrolled'",
+            (exam_id,),
+        )
+        enrolled_count = cur.fetchone()["enrolled_count"]
+        if enrolled_count == 0 or len(rows) != enrolled_count:
+            raise HTTPException(status_code=409, detail="Published results are incomplete for enrolled students")
+
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow(["Exam", _csv_safe(exam["exam_title"])])
+        writer.writerow(["Course", _csv_safe(exam["course_name"])])
+        writer.writerow([])
+        writer.writerow(["Student code", "Student name", "Score", "Maximum score", "Percentage", "Published at"])
+        for row in rows:
+            score = Decimal(row["score"])
+            maximum = Decimal(row["max_score"])
+            percentage = (score * Decimal("100") / maximum).quantize(Decimal("0.01"))
+            writer.writerow([
+                _csv_safe(row["student_code"]),
+                _csv_safe(row["full_name"]),
+                format(score, ".2f"),
+                format(maximum, ".2f"),
+                format(percentage, ".2f"),
+                row["published_at"].isoformat() if row["published_at"] else "",
+            ])
+
+        cur.execute(
+            """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+               VALUES (%s, 'exam.results.exported', 'exam', %s, %s)""",
+            (user["id"], exam_id, Jsonb({"format": "csv", "row_count": len(rows)})),
+        )
+
+    filename = "exam-" + str(exam_id) + "-published-results.csv"
+    content = output.getvalue().encode("utf-8-sig")
+    return StreamingResponse(
+        iter([content]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="' + filename + '"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
