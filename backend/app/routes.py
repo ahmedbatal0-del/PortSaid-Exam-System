@@ -105,7 +105,56 @@ def read_identity_qr(content: bytes) -> tuple[str, str, str]:
             raise HTTPException(
                 status_code=415, detail="Could not decode answer-sheet image"
             )
-        payload, _, _ = cv2.QRCodeDetector().detectAndDecode(decoded)
+
+        # OpenCV's single-pass QR decoder can detect a code but return an empty
+        # payload for larger QR versions or scans embedded in a full-page image.
+        # Retry with grayscale and modest upscaling, and use the multi-code
+        # decoder as a fallback. Do not relax any identity/token validation.
+        detector = cv2.QRCodeDetector()
+        candidates: list[str] = []
+
+        def collect_qr_payloads(image: np.ndarray) -> None:
+            single_payload, _, _ = detector.detectAndDecode(image)
+            if single_payload:
+                candidates.append(single_payload)
+            try:
+                found, decoded_payloads, _, _ = detector.detectAndDecodeMulti(image)
+                if found:
+                    candidates.extend(
+                        value for value in decoded_payloads if value
+                    )
+            except (AttributeError, cv2.error):
+                # Older OpenCV builds may not expose or support multi-decode.
+                pass
+
+        collect_qr_payloads(decoded)
+        gray = cv2.cvtColor(decoded, cv2.COLOR_BGR2GRAY)
+        collect_qr_payloads(gray)
+
+        if not candidates:
+            for scale in (2.0, 3.0):
+                enlarged = cv2.resize(
+                    gray,
+                    None,
+                    fx=scale,
+                    fy=scale,
+                    interpolation=cv2.INTER_CUBIC,
+                )
+                collect_qr_payloads(enlarged)
+                if candidates:
+                    break
+
+        # A page containing multiple different identity codes is ambiguous and
+        # must not be accepted as a single student's answer sheet.
+        unique_candidates = list(dict.fromkeys(candidates))
+        if len(unique_candidates) > 1:
+            raise HTTPException(
+                status_code=422,
+                detail="Answer-sheet image contains multiple QR identities",
+            )
+        payload = unique_candidates[0] if unique_candidates else ""
+    except HTTPException:
+        raise
     except cv2.error as exc:
         raise HTTPException(
             status_code=415, detail="Could not decode answer-sheet image"
