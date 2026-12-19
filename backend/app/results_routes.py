@@ -76,6 +76,9 @@ def create_omr_grades(
                 """SELECT ee.student_id, s.id AS answer_sheet_id,
                           latest.id AS run_id, latest.processing_status, latest.question_count
                    FROM exam_enrollments ee
+                   JOIN students st
+                     ON st.id = ee.student_id
+                    AND st.faculty_id = %s AND st.is_active = TRUE
                    JOIN answer_sheets s
                      ON s.exam_id = ee.exam_id AND s.student_id = ee.student_id
                    LEFT JOIN LATERAL (
@@ -88,11 +91,23 @@ def create_omr_grades(
                    WHERE ee.exam_id = %s AND ee.status = 'enrolled'
                    ORDER BY ee.student_id
                    FOR UPDATE OF s""",
-                (exam_id,),
+                (exam["faculty_id"], exam_id),
             )
             candidates = cur.fetchall()
-            if not candidates:
-                raise HTTPException(status_code=409, detail="No enrolled students with answer sheets were found")
+            cur.execute(
+                "SELECT COUNT(*) AS enrolled_count FROM exam_enrollments WHERE exam_id=%s AND status='enrolled'",
+                (exam_id,),
+            )
+            enrolled_count = cur.fetchone()["enrolled_count"]
+            if enrolled_count == 0 or len(candidates) != enrolled_count:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "message": "Every enrolled student must be active and have an answer sheet before grading",
+                        "enrolled_count": enrolled_count,
+                        "eligible_answer_sheets": len(candidates),
+                    },
+                )
             incomplete = [
                 row for row in candidates
                 if not row["run_id"] or row["processing_status"] != "completed"
@@ -119,10 +134,12 @@ def create_omr_grades(
                     continue
 
                 cur.execute(
-                    """SELECT question_number, predicted_answer, result_status,
-                              reviewed_answer, reviewed_at
-                       FROM omr_question_results
-                       WHERE run_id = %s ORDER BY question_number""",
+                    """SELECT qr.question_number, qr.predicted_answer, qr.result_status,
+                              qr.reviewed_answer, qr.reviewed_at, t.layout
+                       FROM omr_question_results qr
+                       JOIN omr_processing_runs pr ON pr.id = qr.run_id
+                       JOIN answer_sheet_templates t ON t.id = pr.template_id
+                       WHERE qr.run_id = %s ORDER BY qr.question_number""",
                     (candidate["run_id"],),
                 )
                 question_rows = cur.fetchall()
@@ -133,8 +150,20 @@ def create_omr_grades(
                 answers = {}
                 for row in question_rows:
                     number = str(row["question_number"])
+                    question_definition = next(
+                        (item for item in row["layout"]["questions"]
+                         if int(item["question_no"]) == row["question_number"]),
+                        None,
+                    )
+                    if question_definition is None:
+                        raise HTTPException(status_code=409, detail=f"Question {number} is missing from the approved template")
+                    options = {str(option).strip().upper() for option in question_definition["options"]}
+                    if answer_key[number] not in options:
+                        raise HTTPException(status_code=409, detail=f"Answer key for question {number} is not a template option")
                     if row["result_status"] == "ANSWER":
                         answer = row["reviewed_answer"] if row["reviewed_at"] else row["predicted_answer"]
+                        if not answer:
+                            raise HTTPException(status_code=409, detail=f"OMR answer for question {number} is missing")
                     else:
                         if row["reviewed_at"] is None:
                             raise HTTPException(
@@ -143,7 +172,7 @@ def create_omr_grades(
                             )
                         answer = row["reviewed_answer"]
                     normalized = str(answer or "").strip().upper()
-                    if normalized and normalized not in {"A", "B", "C", "D", "E", "F"}:
+                    if normalized and normalized not in options:
                         raise HTTPException(status_code=409, detail=f"Invalid resolved answer for question {number}")
                     answers[number] = normalized or None
 
