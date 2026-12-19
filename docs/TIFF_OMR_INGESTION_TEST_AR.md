@@ -66,11 +66,19 @@ python tools/omr/engine.py --image path/to/synthetic_scan.tiff --layout path/to/
 
 أضيفت أداة `tools/omr/validate_tiff_batch.py` لتشغيل الملفات الخمسة في مجلد واحد، مع رفض TIFF متعدد الصفحات بدل قراءة الصفحة الأولى بصمت.
 
-مثال من جذر المستودع على Windows PowerShell أو الطرفية:
+**المرحلة الأولى – فحص TIFF وOpenCV فقط (لا تحتاج layout):**
 
 ```bash
-python tools/omr/validate_tiff_batch.py --input-dir "C:/OMR-TEST/ADF-02" --layout "path/to/approved-synthetic-layout.json" --out "C:/OMR-TEST/output/tiff-02-predictions.csv" --report "C:/OMR-TEST/output/tiff-02-report.json"
+python tools/omr/validate_tiff_batch.py --input-dir "C:/OMR-TEST/ADF-02" --report "C:/OMR-TEST/output/tiff-02-report.json"
 ```
+
+**المرحلة الثانية – تشغيل OMR اختياريًا بعد توفير layout مطابق ومراجع:**
+
+```bash
+python tools/omr/validate_tiff_batch.py --input-dir "C:/OMR-TEST/ADF-02" --layout "C:/OMR-TEST/approved-synthetic-layout.json" --out "C:/OMR-TEST/output/tiff-02-predictions.csv" --report "C:/OMR-TEST/output/tiff-02-omr-report.json"
+```
+
+لا يوجد حاليًا في المستودع ملف layout JSON معتمد يمكن افتراض مطابقته لورقة الاختبار؛ لذلك ابدأ بالمرحلة الأولى فقط، ولا تنشئ ROIs تخمينية.
 
 - ضع ملفات TIFF الخمسة فقط في مجلد الاختبار، بأسماء اصطناعية لا تتضمن بيانات شخصية.
 - استخدم layout اصطناعيًا مطابقًا تمامًا للقالب المطبوع في أوراق الاختبار؛ لا تستخدم layout تخمينيًا أو غير مطابق.
