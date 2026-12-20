@@ -1,0 +1,9 @@
+# Local controlled-pilot override.
+# Bind web/API ports to loopback only; do not expose this workstation to the LAN.
+services:
+  api:
+    ports:
+      - "127.0.0.1:8000:8000"
+  web:
+    ports:
+      - "127.0.0.1:5173:5173"
