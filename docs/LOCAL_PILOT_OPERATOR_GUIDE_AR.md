@@ -29,6 +29,7 @@ Copy-Item .env.example .env
 افتح `.env` بمحرر محلي، وغيّر على الأقل:
 - `POSTGRES_PASSWORD`: كلمة مرور عشوائية قوية وفريدة.
 - `JWT_SECRET_KEY`: قيمة عشوائية طويلة وفريدة.
+- `BOOTSTRAP_ADMIN_NAME`: الاسم الظاهر لحساب مسؤول الاختبار.
 - `BOOTSTRAP_ADMIN_PASSWORD`: كلمة مرور قوية لا تقل عن 14 حرفًا.
 - اترك إعدادات التطوير محلية ولا ترسل ملف `.env` أو كلمات المرور في المحادثة أو GitHub.
 
@@ -49,16 +50,17 @@ docker compose --env-file .env -f docker-compose.yml -f docker-compose.pilot.yml
 تحقق من:
 - خدمة db بحالة healthy.
 - api وweb يعملان دون أخطاء ترحيل قاعدة البيانات.
-- `http://127.0.0.1:8000/health` يعيد استجابة سليمة إذا كان هذا المسار مفعّلًا في إصدار التطبيق؛ وإلا استخدم مسار الصحة الموثق في API.
+- `http://127.0.0.1:8000/api/v1/health` يعيد JSON يتضمن `status: ok` و`api: available`.
+- `http://127.0.0.1:8000/api/v1/health/database` يعيد `status: ok` و`database: connected` عند نجاح اتصال قاعدة البيانات.
 - `http://127.0.0.1:8000/docs` و`http://127.0.0.1:5173` يفتحان محليًا.
 لا تعتبر فتح الواجهة أو Swagger دليلًا على سلامة جميع الوظائف.
 
 ## 5. إنشاء مسؤول الاختبار
 بعد نجاح الخدمات فقط، أنشئ حسابًا تجريبيًا محليًا:
 ```powershell
-docker compose --env-file .env -f docker-compose.yml -f docker-compose.pilot.yml exec api python scripts/create_admin.py
+docker compose --env-file .env -f docker-compose.yml -f docker-compose.pilot.yml exec api python backend/scripts/create_admin.py
 ```
-أدخل بيانات المسؤول من متغيرات البيئة التي أعددتها. لا تستخدم حسابًا جامعيًا حقيقيًا أو كلمة مرور مستخدمة في أي نظام آخر. إذا أظهر البرنامج أن الحساب موجود بالفعل، لا تكرر إنشاء الحساب؛ تحقق من سجل الدخول محليًا.
+يقرأ السكربت `BOOTSTRAP_ADMIN_USERNAME` و`BOOTSTRAP_ADMIN_NAME` و`BOOTSTRAP_ADMIN_PASSWORD` من متغيرات البيئة داخل الحاوية؛ تأكد من ضبطها في `.env` قبل التشغيل. لا تستخدم حسابًا جامعيًا حقيقيًا أو كلمة مرور مستخدمة في أي نظام آخر. إذا أظهر البرنامج أن الحساب موجود بالفعل، لا تكرر إنشاء الحساب؛ تحقق من سجل الدخول محليًا.
 
 ## 6. اختبار تشغيل آمن قبل المسح
 - سجل الدخول بحساب الاختبار.
