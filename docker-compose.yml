@@ -20,15 +20,13 @@ services:
       dockerfile: backend/Dockerfile
     environment:
       DATABASE_URL: postgresql://exam_user:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/exam_system
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:5173}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
       ANSWER_SHEET_STORAGE_DIR: /var/lib/portsaid-exam/answer-sheets
       BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-}
       BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
-    ports:
-      - "8000:8000"
     volumes:
       - answer_sheet_data:/var/lib/portsaid-exam/answer-sheets
     depends_on:
@@ -40,8 +38,6 @@ services:
     build: ./web
     environment:
       API_PROXY_TARGET: http://api:8000
-    ports:
-      - "5173:5173"
     depends_on:
       - api
     restart: unless-stopped
