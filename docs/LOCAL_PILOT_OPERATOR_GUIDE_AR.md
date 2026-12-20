@@ -31,6 +31,7 @@ Copy-Item .env.example .env
 - `JWT_SECRET_KEY`: قيمة عشوائية طويلة وفريدة.
 - `BOOTSTRAP_ADMIN_NAME`: الاسم الظاهر لحساب مسؤول الاختبار.
 - `BOOTSTRAP_ADMIN_PASSWORD`: كلمة مرور قوية لا تقل عن 14 حرفًا.
+- `CORS_ORIGINS`: اتركها `http://127.0.0.1:5173` عند استخدام عنوان الواجهة الموضح في هذا الدليل.
 - اترك إعدادات التطوير محلية ولا ترسل ملف `.env` أو كلمات المرور في المحادثة أو GitHub.
 
 يمكن توليد قيم عشوائية محليًا عبر PowerShell:
@@ -40,7 +41,7 @@ Copy-Item .env.example .env
 نفّذ الأمر بصورة مستقلة لكل سر، ولا تستخدم القيمة نفسها لأكثر من متغير. تأكد أن ملف `.env` غير متتبع في Git قبل المتابعة.
 
 ## 4. تحقق من إعداد Compose ثم شغّل محليًا
-ملف `docker-compose.pilot.yml` يربط المنفذين 8000 و5173 على loopback فقط:
+ملف `docker-compose.yml` لا ينشر منافذ API أو Web على واجهة الشبكة افتراضيًا. ملف `docker-compose.pilot.yml` هو الوحيد الذي ينشر المنفذين 8000 و5173 على `127.0.0.1` للتجربة المحلية. لا تحذف ملف override من أوامر التشغيل التالية:
 ```powershell
 docker compose --env-file .env -f docker-compose.yml -f docker-compose.pilot.yml config
 docker compose --env-file .env -f docker-compose.yml -f docker-compose.pilot.yml up --build -d
@@ -53,6 +54,7 @@ docker compose --env-file .env -f docker-compose.yml -f docker-compose.pilot.yml
 - `http://127.0.0.1:8000/api/v1/health` يعيد JSON يتضمن `status: ok` و`api: available`.
 - `http://127.0.0.1:8000/api/v1/health/database` يعيد `status: ok` و`database: connected` عند نجاح اتصال قاعدة البيانات.
 - `http://127.0.0.1:8000/docs` و`http://127.0.0.1:5173` يفتحان محليًا.
+تأكد أن ناتج `docker compose ... config` يعرض `127.0.0.1:8000` و`127.0.0.1:5173` فقط، ولا يعرض `0.0.0.0` أو `:::`.
 لا تعتبر فتح الواجهة أو Swagger دليلًا على سلامة جميع الوظائف.
 
 ## 5. إنشاء مسؤول الاختبار
