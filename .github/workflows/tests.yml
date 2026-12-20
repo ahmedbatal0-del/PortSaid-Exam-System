@@ -11,6 +11,44 @@ permissions:
   contents: read
 
 jobs:
+  compose-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate Compose configuration and loopback-only pilot ports
+        shell: bash
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml config --format json > /tmp/base-compose.json
+          docker compose -f docker-compose.yml -f docker-compose.pilot.yml config --format json > /tmp/pilot-compose.json
+          python - <<'PY'
+          import json
+
+          with open("/tmp/base-compose.json", encoding="utf-8") as f:
+              base = json.load(f)
+          with open("/tmp/pilot-compose.json", encoding="utf-8") as f:
+              pilot = json.load(f)
+
+          for service in ("api", "web"):
+              assert not base["services"][service].get("ports"), (
+                  f"Base Compose unexpectedly publishes ports for {service}"
+              )
+
+          expected = {
+              "api": ("127.0.0.1", "8000", "8000"),
+              "web": ("127.0.0.1", "5173", "5173"),
+          }
+          for service, (host_ip, published, target) in expected.items():
+              ports = pilot["services"][service].get("ports", [])
+              assert len(ports) == 1, f"{service}: expected exactly one published port, got {ports}"
+              port = ports[0]
+              assert port.get("host_ip") == host_ip, f"{service}: unsafe host binding {port}"
+              assert str(port.get("published")) == published, f"{service}: unexpected published port {port}"
+              assert str(port.get("target")) == target, f"{service}: unexpected target port {port}"
+
+          print("Compose validation passed: base ports are private; pilot ports bind to 127.0.0.1 only.")
+          PY
+
   python:
     runs-on: ubuntu-latest
     services:
