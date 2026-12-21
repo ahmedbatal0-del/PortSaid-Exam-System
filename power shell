@@ -1,0 +1,73 @@
+
+$ErrorActionPreference = "Stop"
+
+Write-Host "=== Port Said Exam System - Pilot ===" -ForegroundColor Cyan
+
+# التأكد من مجلد المشروع
+if (!(Test-Path ".\docker-compose.yml") -or !(Test-Path ".\docker-compose.pilot.yml")) {
+    Write-Host "خطأ: الملف ليس داخل المجلد الرئيسي للمشروع." -ForegroundColor Red
+    Read-Host "اضغط Enter للخروج"
+    exit 1
+}
+
+# التأكد من Docker
+if (!(Get-Command docker -ErrorAction SilentlyContinue)) {
+    Write-Host "Docker غير مثبت أو غير موجود في PATH." -ForegroundColor Red
+    Read-Host "اضغط Enter للخروج"
+    exit 1
+}
+
+docker info *> $null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "افتح Docker Desktop وانتظر حتى يعمل." -ForegroundColor Yellow
+    Read-Host "اضغط Enter للخروج"
+    exit 1
+}
+
+# التأكد من ملف الإعدادات
+if (!(Test-Path ".env")) {
+    if (Test-Path ".env.example") {
+        Copy-Item ".env.example" ".env"
+        Write-Host "تم إنشاء .env من النموذج." -ForegroundColor Yellow
+        Write-Host "راجع كلمات المرور والمفاتيح قبل التشغيل."
+        Read-Host "اضغط Enter للخروج"
+        exit 1
+    }
+    Write-Host "ملف .env.example غير موجود." -ForegroundColor Red
+    Read-Host "اضغط Enter للخروج"
+    exit 1
+}
+
+# فحص إعدادات المنافذ
+$config = docker compose -f docker-compose.yml -f docker-compose.pilot.yml config --format json
+if ($LASTEXITCODE -ne 0) {
+    throw "فشل فحص إعدادات Compose."
+}
+
+$settings = $config | ConvertFrom-Json
+foreach ($service in $settings.services.PSObject.Properties) {
+    foreach ($port in $service.Value.ports) {
+        if ($null -ne $port.published -and $port.host_ip -ne "127.0.0.1") {
+            throw "تم إيقاف التشغيل: منفذ غير مقيد على 127.0.0.1 في الخدمة $($service.Name)."
+        }
+    }
+}
+
+Write-Host "فحص الإعدادات والمنافذ ناجح." -ForegroundColor Green
+
+# تشغيل النظام
+docker compose -f docker-compose.yml -f docker-compose.pilot.yml up -d --build
+if ($LASTEXITCODE -ne 0) {
+    throw "فشل تشغيل النظام."
+}
+
+Write-Host "`nحالة الحاويات:" -ForegroundColor Cyan
+docker compose -f docker-compose.yml -f docker-compose.pilot.yml ps
+
+Write-Host "`nرابط فحص النظام:"
+Write-Host "http://127.0.0.1:8000/api/v1/health"
+
+Write-Host "`nرابط فحص قاعدة البيانات:"
+Write-Host "http://127.0.0.1:8000/api/v1/health/database"
+
+Read-Host "انتهى التشغيل. اضغط Enter للإغلاق"
