@@ -8,8 +8,15 @@ PAGE_WIDTH_MM, PAGE_HEIGHT_MM = 210.0, 297.0
 QUESTION_COUNT = 80
 OPTIONS = ("A", "B", "C", "D")
 COLUMN_X_CENTERS = ((0.200, 0.245, 0.290, 0.335), (0.610, 0.655, 0.700, 0.745))
-FIRST_ROW_Y, ROW_PITCH = 0.235, 0.0152
-ROI_WIDTH, ROI_HEIGHT = 0.024, 0.012
+FIRST_ROW_Y, ROW_PITCH = 0.450, 0.0121
+ROI_WIDTH, ROI_HEIGHT = 0.024, 0.009
+SEAT_DIGITS = tuple(str(n) for n in range(10))
+SEAT_COLUMN_CENTERS = (0.310, 0.430, 0.550, 0.670)
+SEAT_FIRST_ROW_Y, SEAT_ROW_PITCH = 0.225, 0.017
+IDENTITY_ROI_WIDTH, IDENTITY_ROI_HEIGHT = 0.026, 0.012
+FORM_LABELS = ("A", "B", "C", "D")
+FORM_COLUMN_CENTERS = (0.400, 0.480, 0.560, 0.640)
+FORM_ROW_Y = 0.405
 
 def build_layout() -> dict:
     questions = []
@@ -34,7 +41,31 @@ def build_layout() -> dict:
             {"id": "tr", "roi": [0.957, 0.018, 0.025, 0.021]},
             {"id": "bl", "roi": [0.018, 0.961, 0.025, 0.021]},
             {"id": "br", "roi": [0.957, 0.961, 0.025, 0.021]}],
-        "identity": {"qr_roi": [0.805, 0.055, 0.145, 0.145]},
+        "identity": {
+            "qr_roi": [0.805, 0.055, 0.145, 0.145],
+            "seat_number": {
+                "columns": [
+                    {"position": index + 1, "rois": {
+                        digit: [round(cx - IDENTITY_ROI_WIDTH/2, 6),
+                                round(SEAT_FIRST_ROW_Y + row * SEAT_ROW_PITCH - IDENTITY_ROI_HEIGHT/2, 6),
+                                IDENTITY_ROI_WIDTH, IDENTITY_ROI_HEIGHT]
+                        for row, digit in enumerate(SEAT_DIGITS)
+                    }}
+                    for index, cx in enumerate(SEAT_COLUMN_CENTERS)
+                ],
+                "digits": list(SEAT_DIGITS), "rows": 10, "columns_count": 4
+            },
+            "form_number": {
+                "labels": list(FORM_LABELS),
+                "rois": {
+                    label: [round(cx - IDENTITY_ROI_WIDTH/2, 6),
+                            round(FORM_ROW_Y - IDENTITY_ROI_HEIGHT/2, 6),
+                            IDENTITY_ROI_WIDTH, IDENTITY_ROI_HEIGHT]
+                    for label, cx in zip(FORM_LABELS, FORM_COLUMN_CENTERS)
+                },
+                "supported_label_sets": [["1", "2", "3", "4"], ["A", "B", "C", "D"]]
+            }
+        },
         "questions": questions}
 
 def validate_layout(layout: dict) -> None:
@@ -42,6 +73,17 @@ def validate_layout(layout: dict) -> None:
     assert [q["question_no"] for q in layout["questions"]] == list(range(1, 81))
     regions = [(f"fiducial:{m['id']}", m["roi"]) for m in layout["fiducials"]]
     regions.append(("identity:qr", layout["identity"]["qr_roi"]))
+    seat = layout["identity"]["seat_number"]
+    assert len(seat["columns"]) == 4
+    assert seat["digits"] == list(SEAT_DIGITS)
+    for column in seat["columns"]:
+        assert list(column["rois"]) == list(SEAT_DIGITS)
+        for digit, roi in column["rois"].items():
+            regions.append((f"seat:{column['position']}:{digit}", roi))
+    form = layout["identity"]["form_number"]
+    assert len(form["rois"]) == 4
+    for label, roi in form["rois"].items():
+        regions.append((f"form:{label}", roi))
     for q in layout["questions"]:
         assert tuple(q["options"]) == OPTIONS
         for option, roi in q["options"].items():
