@@ -171,6 +171,7 @@ def render_answer_sheet_pdf(*, template, qr_png: bytes, exam_id: str, sheet_id: 
     if seat:
         pdf.setFont("Helvetica-Bold", 7)
         pdf.drawCentredString(0.49 * page_width, 0.805 * page_height, "SEAT NUMBER")
+        _draw_arabic_right(pdf, "رقم الجلوس", 0.77 * page_width, 0.805 * page_height, 7)
         for column in seat["columns"]:
             first_roi = next(iter(column["rois"].values()))
             cx, cy, cw, ch = normalized_roi_to_pdf(first_roi, page_width, page_height)
@@ -188,6 +189,7 @@ def render_answer_sheet_pdf(*, template, qr_png: bytes, exam_id: str, sheet_id: 
     if form:
         pdf.setFont("Helvetica-Bold", 7)
         pdf.drawString(0.245 * page_width, 0.589 * page_height, "FORM")
+        _draw_arabic_right(pdf, "رقم النموذج", 0.77 * page_width, 0.589 * page_height, 7)
         for label, roi in form["rois"].items():
             x, y, w, h = normalized_roi_to_pdf(roi, page_width, page_height)
             diameter = min(w, h) * 0.78
