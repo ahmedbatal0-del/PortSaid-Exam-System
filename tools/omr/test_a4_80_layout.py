@@ -26,6 +26,16 @@ def test_form_number_has_one_row_and_four_selectable_labels():
     assert len(form["rois"]) == 4
     assert form["supported_label_sets"] == [["1", "2", "3", "4"], ["A", "B", "C", "D"]]
 
+def test_form_number_can_use_numeric_labels():
+    layout = build_layout(("1", "2", "3", "4"))
+    assert layout["identity"]["form_number"]["labels"] == ["1", "2", "3", "4"]
+    assert list(layout["identity"]["form_number"]["rois"]) == ["1", "2", "3", "4"]
+
+def test_invalid_form_labels_are_rejected():
+    import pytest
+    with pytest.raises(ValueError, match="form_labels"):
+        build_layout(("A", "B", "C", "E"))
+
 def test_layout_regions_do_not_overlap():
     validate_layout(build_layout())
 
