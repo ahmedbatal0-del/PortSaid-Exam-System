@@ -103,6 +103,28 @@ def analyze_image(image_path: Path, layout: dict[str, Any], sheet_id: str,
                     raise ValueError("Could not write registered image")
         except (ValueError, cv2.error) as exc:
             registration_error = str(exc)
+    identity_result = {"seat_number": "", "form_number": "", "identity_status": "NOT_CONFIGURED"}
+    identity = layout.get("identity", {})
+    if identity.get("seat_number") and identity.get("form_number"):
+        seat_digits = []
+        seat_valid = True
+        for column in identity["seat_number"]["columns"]:
+            scores = {str(digit): roi_ink_ratio(image, roi, dark_pixel_threshold)
+                      for digit, roi in column["rois"].items()}
+            status, digit, _ = classify_scores(scores, mark_ratio_min, min_margin)
+            if status != "ANSWER":
+                seat_valid = False
+                seat_digits.append("?")
+            else:
+                seat_digits.append(digit)
+        form_scores = {str(label): roi_ink_ratio(image, roi, dark_pixel_threshold)
+                       for label, roi in identity["form_number"]["rois"].items()}
+        form_status, form_value, _ = classify_scores(form_scores, mark_ratio_min, min_margin)
+        identity_result = {
+            "seat_number": "".join(seat_digits) if seat_valid else "",
+            "form_number": form_value if form_status == "ANSWER" else "",
+            "identity_status": "OK" if seat_valid and form_status == "ANSWER" else "REVIEW"
+        }
     rows = []
     if registration_error:
         return [{
@@ -113,6 +135,7 @@ def analyze_image(image_path: Path, layout: dict[str, Any], sheet_id: str,
             "confidence": "0.0000",
             "review_reason": registration_error,
             "marked_options": "",
+            **identity_result,
         } for question in layout["questions"]]
     for question in layout["questions"]:
         scores = {
@@ -129,6 +152,7 @@ def analyze_image(image_path: Path, layout: dict[str, Any], sheet_id: str,
             "confidence": f"{confidence:.4f}",
             "review_reason": "",
             "marked_options": ";".join(marked_options),
+            **identity_result,
         })
     return rows
 
@@ -157,7 +181,7 @@ def main() -> int:
                          args.register, args.dpi, args.registered_out)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["sheet_id", "question_no", "predicted_answer", "status", "confidence", "review_reason", "marked_options"])
+        writer = csv.DictWriter(f, fieldnames=["sheet_id", "seat_number", "form_number", "identity_status", "question_no", "predicted_answer", "status", "confidence", "review_reason", "marked_options"])
         writer.writeheader()
         writer.writerows(rows)
     print(f"Processed {len(rows)} questions. Output: {args.out}")
