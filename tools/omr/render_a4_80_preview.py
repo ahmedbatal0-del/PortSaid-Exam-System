@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import sys
 from pathlib import Path
 
-import fitz
+import pymupdf
 import qrcode
 
 # Make both repository-level tools and the backend application importable when
@@ -54,15 +55,15 @@ def main() -> None:
     png_path = OUT / "answer_sheet_preview_300dpi.png"
     pdf_path.write_bytes(pdf_bytes)
 
-    document = fitz.open(stream=pdf_bytes, filetype="pdf")
+    document = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     if document.page_count != 1:
         raise RuntimeError(f"Expected one PDF page, got {document.page_count}")
     page = document[0]
-    pixmap = page.get_pixmap(matrix=fitz.Matrix(300 / 72, 300 / 72), alpha=False)
+    pixmap = page.get_pixmap(matrix=pymupdf.Matrix(300 / 72, 300 / 72), alpha=False)
     pixmap.save(png_path)
 
-    expected_width = round(WIDTH_MM / 25.4 * 300)
-    expected_height = round(HEIGHT_MM / 25.4 * 300)
+    expected_width = math.ceil(page.rect.width * 300 / 72)
+    expected_height = math.ceil(page.rect.height * 300 / 72)
     if (pixmap.width, pixmap.height) != (expected_width, expected_height):
         raise RuntimeError(
             f"Unexpected raster size {pixmap.width}x{pixmap.height}; "
