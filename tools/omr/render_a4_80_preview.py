@@ -4,12 +4,21 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from pathlib import Path
 
 import fitz
 import qrcode
 
-from backend.app.pdf_templates import POINTS_PER_MM, render_answer_sheet_pdf
+# Make both repository-level tools and the backend application importable when
+# this file is executed directly by GitHub Actions (sys.path[0] is tools/omr).
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BACKEND_ROOT = REPO_ROOT / "backend"
+for import_root in (str(REPO_ROOT), str(BACKEND_ROOT)):
+    if import_root not in sys.path:
+        sys.path.insert(0, import_root)
+
+from app.pdf_templates import render_answer_sheet_pdf
 from tools.omr.build_a4_80_layout import build_layout, validate_layout
 
 OUT = Path("reports/omr/a4_80q_preview")
