@@ -46,8 +46,8 @@ def main() -> None:
     pdf_bytes = render_answer_sheet_pdf(
         template=template,
         qr_png=qr_buffer.getvalue(),
-        exam_id="PREVIEW-ONLY",
-        sheet_id="NOT-A-REAL-STUDENT",
+        exam_id="TEST0001",
+        sheet_id="SHEET001",
     )
 
     OUT.mkdir(parents=True, exist_ok=True)
