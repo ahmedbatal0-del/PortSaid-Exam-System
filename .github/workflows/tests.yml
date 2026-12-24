@@ -84,6 +84,8 @@ jobs:
       - run: python -m unittest discover -s tools/omr -p "test_*.py"
       - name: Test A4 80-question answer-sheet layout with pytest
         run: python -m pytest -q tools/omr/test_a4_80_layout.py
+      - name: Test full-page synthetic A4 80-question OMR raster pipeline
+        run: python -m pytest -q tools/omr/test_a4_80_raster_pipeline.py
       - name: Verify scanner benchmark and readiness criteria tools
         run: python -m unittest tools.omr.test_scanner_quality_benchmark tools.omr.test_scanner_readiness
       - name: Verify unified scanner comparison report
