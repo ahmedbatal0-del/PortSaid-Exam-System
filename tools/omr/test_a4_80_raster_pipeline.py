@@ -35,6 +35,15 @@ class A4EightyQuestionRasterPipelineTest(unittest.TestCase):
             ry = max(2, int(round(h * height * 0.20)))
             cv2.ellipse(image, (cx, cy), (rx, ry), 0, 0, 360, 0, -1)
 
+        # Synthetic identity: seat number 1234 and form A.
+        for column, selected_digit in zip(layout["identity"]["seat_number"]["columns"], "1234"):
+            for digit, roi in column["rois"].items():
+                if digit == selected_digit:
+                    fill_roi(roi)
+        for label, roi in layout["identity"]["form_number"]["rois"].items():
+            if label == "A":
+                fill_roi(roi)
+
         for question in layout["questions"]:
             number = question["question_no"]
             options = question["options"]
@@ -63,6 +72,9 @@ class A4EightyQuestionRasterPipelineTest(unittest.TestCase):
             )
 
         self.assertEqual(len(rows), 80)
+        self.assertTrue(all(row["seat_number"] == "1234" for row in rows))
+        self.assertTrue(all(row["form_number"] == "A" for row in rows))
+        self.assertTrue(all(row["identity_status"] == "OK" for row in rows))
         for row in rows:
             number = int(row["question_no"])
             self.assertEqual(
