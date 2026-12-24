@@ -12,6 +12,7 @@
 - محرك OMR يضيف رقم الجلوس ورقم النموذج وحالة القراءة إلى نتائج الصفحة، ويحفظها على سجل تشغيل OMR ويعرضها في قائمة الأوراق. قراءة الفقاعات تظل تحققًا مساعدًا؛ رمز QR المعتمد يظل مرجع هوية الورقة.
 
 ## الملفات
+- Migration 012: حفظ رقم الجلوس ورقم النموذج وحالة القراءة مع كل تشغيل OMR.
 - `tools/omr/build_a4_80_layout.py`: إنشاء التخطيط.
 - `tools/omr/engine.py`: قراءة فقاعات رقم الجلوس والنموذج مع الإجابات.
 - `tools/omr/test_a4_80_layout.py`: اختبارات هندسية.
@@ -22,6 +23,8 @@
 python tools/omr/build_a4_80_layout.py
 # أو لاستخدام الترقيم 1–4 بدل A–D:
 python tools/omr/build_a4_80_layout.py --form-labels numbers
+# معاينة PDF بترقيم 1–4:
+python tools/omr/render_a4_80_preview.py --form-labels numbers
 ```
 الناتج: `reports/omr/a4_80q_layout_draft.json`.
 
