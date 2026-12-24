@@ -66,7 +66,7 @@ def build_layout(form_labels: tuple[str, ...] = FORM_LABELS) -> dict:
                             IDENTITY_ROI_WIDTH, IDENTITY_ROI_HEIGHT]
                     for label, cx in zip(form_labels, FORM_COLUMN_CENTERS)
                 },
-                "supported_label_sets": [list(FORM_LABEL_SETS["letters"]), list(FORM_LABEL_SETS["numbers"])]
+                "supported_label_sets": [list(FORM_LABEL_SETS["numbers"]), list(FORM_LABEL_SETS["letters"])]
             }
         },
         "questions": questions}
