@@ -2,6 +2,7 @@
 """Render a clearly non-production A4/80 OMR preview PDF and 300-DPI PNG."""
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import math
@@ -20,14 +21,17 @@ for import_root in (str(REPO_ROOT), str(BACKEND_ROOT)):
         sys.path.insert(0, import_root)
 
 from app.pdf_templates import render_answer_sheet_pdf
-from tools.omr.build_a4_80_layout import build_layout, validate_layout
+from tools.omr.build_a4_80_layout import FORM_LABEL_SETS, build_layout, validate_layout
 
 OUT = Path("reports/omr/a4_80q_preview")
 WIDTH_MM, HEIGHT_MM = 210, 297
 
 
 def main() -> None:
-    layout = build_layout()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--form-labels", choices=("letters", "numbers"), default="letters")
+    args = parser.parse_args()
+    layout = build_layout(FORM_LABEL_SETS[args.form_labels])
     validate_layout(layout)
 
     qr_buffer = io.BytesIO()
@@ -76,8 +80,11 @@ def main() -> None:
         "options_per_question": 4,
         "columns": 2,
         "seat_number_grid": {"columns": 4, "rows": 10, "digits": [str(n) for n in range(10)]},
-        "form_number": {"rows": 1, "columns": 4, "labels": ["A", "B", "C", "D"],
-                        "alternative_labels": ["1", "2", "3", "4"]},
+        "form_number": {"rows": 1, "columns": 4,
+                        "labels": layout["identity"]["form_number"]["labels"],
+                        "alternative_labels": (["1", "2", "3", "4"]
+                                               if args.form_labels == "letters"
+                                               else ["A", "B", "C", "D"])},
         "page_mm": [WIDTH_MM, HEIGHT_MM],
         "raster_dpi": 300,
         "raster_pixels": [pixmap.width, pixmap.height],
