@@ -123,7 +123,7 @@ def run(output: Path) -> dict:
     predictions = analyze_image(image_path, layout, "SYN-MIXED-001")
     prediction_path = output / "predictions.csv"
     write_csv(prediction_path, [
-        "sheet_id", "question_no", "predicted_answer", "status",
+        "sheet_id", "seat_number", "form_number", "identity_status", "question_no", "predicted_answer", "status",
         "confidence", "marked_options", "review_reason"
     ], predictions)
     report_path = output / "summary.json"
