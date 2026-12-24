@@ -1,6 +1,13 @@
 name: A4 80-question PDF preview
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/omr/build_a4_80_layout.py"
+      - "tools/omr/render_a4_80_preview.py"
+      - "backend/app/pdf_templates.py"
+      - ".github/workflows/a4-80-preview.yml"
   pull_request:
     paths:
       - "tools/omr/build_a4_80_layout.py"
