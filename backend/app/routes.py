@@ -548,6 +548,41 @@ def validate_template_layout(layout: dict, page_width_mm: Decimal, page_height_m
     identity = layout.get("identity")
     if not isinstance(identity, dict) or not valid_roi(identity.get("qr_roi")):
         raise HTTPException(status_code=422, detail="A normalized QR identity ROI is required")
+
+    seat_grid = identity.get("seat_number")
+    form_grid = identity.get("form_number")
+    if seat_grid is not None or form_grid is not None:
+        expected_digits = [str(number) for number in range(10)]
+        columns = seat_grid.get("columns") if isinstance(seat_grid, dict) else None
+        if (
+            not isinstance(seat_grid, dict)
+            or seat_grid.get("rows") != 10
+            or seat_grid.get("columns_count") != 4
+            or seat_grid.get("digits") != expected_digits
+            or not isinstance(columns, list)
+            or len(columns) != 4
+        ):
+            raise HTTPException(status_code=422, detail="Seat number grid must be exactly four columns by ten digits")
+        for index, column in enumerate(columns, start=1):
+            rois = column.get("rois") if isinstance(column, dict) else None
+            if (
+                column.get("position") != index
+                or not isinstance(rois, dict)
+                or list(rois.keys()) != expected_digits
+                or any(not valid_roi(roi) for roi in rois.values())
+            ):
+                raise HTTPException(status_code=422, detail="Each seat-number column must define digit ROIs 0 through 9")
+        labels = form_grid.get("labels") if isinstance(form_grid, dict) else None
+        form_rois = form_grid.get("rois") if isinstance(form_grid, dict) else None
+        allowed_labels = (["A", "B", "C", "D"], ["1", "2", "3", "4"])
+        if (
+            not isinstance(form_grid, dict)
+            or labels not in allowed_labels
+            or not isinstance(form_rois, dict)
+            or list(form_rois.keys()) != labels
+            or any(not valid_roi(roi) for roi in form_rois.values())
+        ):
+            raise HTTPException(status_code=422, detail="Answer form grid must contain one row with A-D or 1-4")
     questions = layout.get("questions")
     if not isinstance(questions, list) or not questions:
         raise HTTPException(status_code=422, detail="Template must define question ROIs")
