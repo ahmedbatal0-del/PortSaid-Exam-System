@@ -1080,11 +1080,14 @@ def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
             Path(registered_out).write_bytes(b"synthetic registered preview")
         return [
             {"question_no": 1, "predicted_answer": "A", "confidence": 0.99,
-             "status": "ANSWER", "review_reason": None},
+             "status": "ANSWER", "review_reason": None, "seat_number": "1234",
+             "form_number": "A", "identity_status": "OK"},
             {"question_no": 2, "predicted_answer": None, "confidence": 0.51,
-             "status": "MULTIPLE", "review_reason": "multiple_marks"},
+             "status": "MULTIPLE", "review_reason": "multiple_marks", "seat_number": "1234",
+             "form_number": "A", "identity_status": "OK"},
             {"question_no": 3, "predicted_answer": None, "confidence": 0.12,
-             "status": "BLANK", "review_reason": "no_mark"},
+             "status": "BLANK", "review_reason": "no_mark", "seat_number": "1234",
+             "form_number": "A", "identity_status": "OK"},
         ]
 
     monkeypatch.setattr("backend.app.routes.analyze_image", fake_analyze_image)
@@ -1113,7 +1116,18 @@ def test_persistent_omr_review_workflow_is_audited_and_never_creates_grades(
         assert run_data["question_count"] == 3
         assert run_data["persisted"] is True
         assert run_data["grades_created"] is False
+        assert run_data["detected_seat_number"] == "1234"
+        assert run_data["detected_form_number"] == "A"
+        assert run_data["identity_status"] == "OK"
         run_id = run_data["run_id"]
+
+        received = client.get(
+            f"/api/v1/exams/{exam_id}/received-answer-sheets", headers=headers
+        )
+        assert received.status_code == 200, received.text
+        assert received.json()["items"][0]["detected_seat_number"] == "1234"
+        assert received.json()["items"][0]["detected_form_number"] == "A"
+        assert received.json()["items"][0]["identity_status"] == "OK"
 
         queue = client.get(
             f"/api/v1/exams/{exam_id}/omr-review-queue", headers=headers
