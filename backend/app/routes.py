@@ -566,7 +566,8 @@ def validate_template_layout(layout: dict, page_width_mm: Decimal, page_height_m
         for index, column in enumerate(columns, start=1):
             rois = column.get("rois") if isinstance(column, dict) else None
             if (
-                column.get("position") != index
+                not isinstance(column, dict)
+                or column.get("position") != index
                 or not isinstance(rois, dict)
                 or list(rois.keys()) != expected_digits
                 or any(not valid_roi(roi) for roi in rois.values())
