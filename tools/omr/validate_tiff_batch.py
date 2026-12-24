@@ -24,8 +24,8 @@ except ImportError:  # Support direct script execution.
 
 
 CSV_FIELDS = [
-    "input_file", "sheet_id", "question_no", "predicted_answer", "status",
-    "confidence", "review_reason", "marked_options",
+    "input_file", "sheet_id", "seat_number", "form_number", "identity_status",
+    "question_no", "predicted_answer", "status", "confidence", "review_reason", "marked_options",
 ]
 
 
@@ -118,6 +118,9 @@ def process_directory(
                     all_rows.append({
                         "input_file": path.name,
                         "sheet_id": sheet_id,
+                        "seat_number": "",
+                        "form_number": "",
+                        "identity_status": "REVIEW",
                         "question_no": str(question["question_no"]),
                         "predicted_answer": "",
                         "status": "REVIEW",
