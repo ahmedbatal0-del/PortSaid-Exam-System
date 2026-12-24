@@ -1922,6 +1922,7 @@ def get_omr_review_queue(
                       qr.question_number, qr.predicted_answer, qr.confidence,
                       qr.result_status, qr.review_reason, qr.reviewed_answer,
                       qr.reviewed_by, qr.reviewed_at, qr.review_note,
+                      r.detected_seat_number, r.detected_form_number, r.identity_status,
                       ev.decision AS last_review_decision,
                       ev.previous_answer AS last_previous_answer,
                       ev.new_answer AS last_new_answer,
