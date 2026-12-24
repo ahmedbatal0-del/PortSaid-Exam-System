@@ -1,0 +1,39 @@
+name: A4 80-question PDF preview
+
+on:
+  pull_request:
+    paths:
+      - "tools/omr/build_a4_80_layout.py"
+      - "tools/omr/render_a4_80_preview.py"
+      - "backend/app/pdf_templates.py"
+      - ".github/workflows/a4-80-preview.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install Arabic PDF font
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-core
+      - name: Install renderer dependencies
+        run: |
+          python -m pip install -r backend/requirements.txt
+          python -m pip install pymupdf
+      - name: Generate PDF and 300-DPI preview
+        run: python tools/omr/render_a4_80_preview.py
+      - name: Upload PDF and raster preview
+        uses: actions/upload-artifact@v7
+        with:
+          name: a4-80-question-pdf-preview
+          path: reports/omr/a4_80q_preview/
+          if-no-files-found: error
+          retention-days: 5

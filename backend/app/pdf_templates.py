@@ -149,10 +149,10 @@ def render_answer_sheet_pdf(*, template, qr_png: bytes, exam_id: str, sheet_id: 
     pdf.drawString(0.10 * page_width, 0.835 * page_height, f"EXAM REF: {exam_id[:8].upper()}")
     pdf.drawString(0.10 * page_width, 0.81 * page_height, f"SHEET REF: {sheet_id[:8].upper()}")
 
-    _draw_arabic_right(pdf, "جامعة بورسعيد", 0.90 * page_width, 0.91 * page_height, 11)
-    _draw_arabic_right(pdf, "كلية علوم الرياضة", 0.90 * page_width, 0.885 * page_height, 9)
-    _draw_arabic_right(pdf, "ورقة إجابة", 0.90 * page_width, 0.86 * page_height, 9)
-    _draw_arabic_right(pdf, "رقم الامتحان", 0.90 * page_width, 0.835 * page_height, 7)
+    _draw_arabic_right(pdf, "جامعة بورسعيد", 0.77 * page_width, 0.91 * page_height, 11)
+    _draw_arabic_right(pdf, "كلية علوم الرياضة", 0.77 * page_width, 0.885 * page_height, 9)
+    _draw_arabic_right(pdf, "ورقة إجابة", 0.77 * page_width, 0.86 * page_height, 9)
+    _draw_arabic_right(pdf, "رقم الامتحان", 0.77 * page_width, 0.835 * page_height, 7)
 
     for marker in layout["fiducials"]:
         x, y, w, h = normalized_roi_to_pdf(marker["roi"], page_width, page_height)
