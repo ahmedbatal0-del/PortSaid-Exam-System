@@ -1672,6 +1672,31 @@ def create_persistent_omr_run(
         actual_numbers = {int(row["question_no"]) for row in rows}
         if expected_numbers != actual_numbers or len(rows) != len(expected_numbers):
             raise ValueError("OMR engine returned an incomplete or duplicate question set")
+
+        # Identity bubbles are supplementary to the verified QR identity.
+        # Persist the repeated per-page result once on the processing run.
+        identity_values = {
+            (
+                str(row.get("seat_number") or ""),
+                str(row.get("form_number") or ""),
+                str(row.get("identity_status") or "NOT_CONFIGURED"),
+            )
+            for row in rows
+        }
+        if len(identity_values) != 1:
+            raise ValueError("OMR engine returned inconsistent identity values across questions")
+        detected_seat_number, detected_form_number, identity_status = next(iter(identity_values))
+        if identity_status not in {"OK", "REVIEW", "NOT_CONFIGURED"}:
+            raise ValueError("OMR engine returned an unsupported identity status")
+        if detected_seat_number and (
+            len(detected_seat_number) != 4 or not detected_seat_number.isdigit()
+        ):
+            raise ValueError("OMR engine returned an invalid four-digit seat number")
+        if detected_form_number and detected_form_number not in {"A", "B", "C", "D", "1", "2", "3", "4"}:
+            raise ValueError("OMR engine returned an unsupported answer form label")
+        if identity_status == "OK" and (not detected_seat_number or not detected_form_number):
+            raise ValueError("OMR identity status OK requires a seat number and form label")
+
         needs_review = False
         with connect() as conn, conn.cursor() as cur:
             for row in rows:
@@ -1703,12 +1728,18 @@ def create_persistent_omr_run(
                     "answer_sheet_id": str(sheet_id),
                     "question_count": len(rows),
                     "requires_human_review": needs_review,
+                    "detected_seat_number": detected_seat_number or None,
+                    "detected_form_number": detected_form_number or None,
+                    "identity_status": identity_status,
                     "engine_version": "omr-prototype-v0.1",
                 })),
             )
         return {"run_id": run_id, "answer_sheet_id": sheet_id,
                 "processing_status": "review_required" if needs_review else "completed",
                 "question_count": len(rows), "requires_human_review": needs_review,
+                "detected_seat_number": detected_seat_number or None,
+                "detected_form_number": detected_form_number or None,
+                "identity_status": identity_status,
                 "persisted": True, "grades_created": False}
     except HTTPException:
         raise
@@ -1743,12 +1774,15 @@ def list_received_answer_sheets(
             """SELECT s.id AS answer_sheet_id, s.status, s.received_at,
                       s.scan_batch_id, b.scanner_code, b.scanner_model,
                       st.student_code, st.full_name,
-                      latest.id AS latest_run_id, latest.processing_status AS latest_run_status
+                      latest.id AS latest_run_id, latest.processing_status AS latest_run_status,
+                      latest.detected_seat_number, latest.detected_form_number,
+                      latest.identity_status
                FROM answer_sheets s
                JOIN students st ON st.id=s.student_id
                LEFT JOIN scan_batches b ON b.id=s.scan_batch_id
                LEFT JOIN LATERAL (
-                   SELECT id, processing_status FROM omr_processing_runs
+                   SELECT id, processing_status, detected_seat_number, detected_form_number, identity_status
+                   FROM omr_processing_runs
                    WHERE answer_sheet_id=s.id ORDER BY created_at DESC LIMIT 1
                ) latest ON TRUE
                WHERE s.exam_id=%s AND s.status='received'
