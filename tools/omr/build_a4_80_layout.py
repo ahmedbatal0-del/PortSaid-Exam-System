@@ -14,11 +14,14 @@ SEAT_DIGITS = tuple(str(n) for n in range(10))
 SEAT_COLUMN_CENTERS = (0.310, 0.430, 0.550, 0.670)
 SEAT_FIRST_ROW_Y, SEAT_ROW_PITCH = 0.225, 0.017
 IDENTITY_ROI_WIDTH, IDENTITY_ROI_HEIGHT = 0.026, 0.012
-FORM_LABELS = ("A", "B", "C", "D")
+FORM_LABEL_SETS = {"letters": ("A", "B", "C", "D"), "numbers": ("1", "2", "3", "4")}
+FORM_LABELS = FORM_LABEL_SETS["letters"]
 FORM_COLUMN_CENTERS = (0.400, 0.480, 0.560, 0.640)
 FORM_ROW_Y = 0.405
 
-def build_layout() -> dict:
+def build_layout(form_labels: tuple[str, ...] = FORM_LABELS) -> dict:
+    if tuple(form_labels) not in FORM_LABEL_SETS.values():
+        raise ValueError("form_labels must be A-D or 1-4")
     questions = []
     for number in range(1, QUESTION_COUNT + 1):
         column, row = (number - 1) // 40, (number - 1) % 40
@@ -56,14 +59,14 @@ def build_layout() -> dict:
                 "digits": list(SEAT_DIGITS), "rows": 10, "columns_count": 4
             },
             "form_number": {
-                "labels": list(FORM_LABELS),
+                "labels": list(form_labels),
                 "rois": {
                     label: [round(cx - IDENTITY_ROI_WIDTH/2, 6),
                             round(FORM_ROW_Y - IDENTITY_ROI_HEIGHT/2, 6),
                             IDENTITY_ROI_WIDTH, IDENTITY_ROI_HEIGHT]
-                    for label, cx in zip(FORM_LABELS, FORM_COLUMN_CENTERS)
+                    for label, cx in zip(form_labels, FORM_COLUMN_CENTERS)
                 },
-                "supported_label_sets": [["1", "2", "3", "4"], ["A", "B", "C", "D"]]
+                "supported_label_sets": [list(FORM_LABEL_SETS["letters"]), list(FORM_LABEL_SETS["numbers"])]
             }
         },
         "questions": questions}
@@ -100,13 +103,15 @@ def validate_layout(layout: dict) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path("reports/omr/a4_80q_layout_draft.json"))
+    parser.add_argument("--form-labels", choices=("letters", "numbers"), default="letters",
+                        help="Answer form bubble labels: A-D (letters) or 1-4 (numbers)")
     args = parser.parse_args()
-    layout = build_layout()
+    layout = build_layout(FORM_LABEL_SETS[args.form_labels])
     validate_layout(layout)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(layout, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Created draft layout: {args.out}")
-    print("Questions: 80 | options: 4 | columns: 2 | questions per column: 40")
+    print(f"Questions: 80 | options: 4 | columns: 2 | form labels: {args.form_labels}")
     print("DRAFT_NOT_APPROVED: print and scan validation is required.")
     return 0
 
