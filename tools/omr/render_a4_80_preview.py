@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Render a clearly non-production A4/80 OMR preview PDF and 300-DPI PNG."""
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+
+import fitz
+import qrcode
+
+from backend.app.pdf_templates import POINTS_PER_MM, render_answer_sheet_pdf
+from tools.omr.build_a4_80_layout import build_layout, validate_layout
+
+OUT = Path("reports/omr/a4_80q_preview")
+WIDTH_MM, HEIGHT_MM = 210, 297
+
+
+def main() -> None:
+    layout = build_layout()
+    validate_layout(layout)
+
+    qr_buffer = io.BytesIO()
+    qrcode.make("PREVIEW-ONLY|NOT-A-REAL-STUDENT|A4-80Q").save(qr_buffer, format="PNG")
+
+    template = {
+        "id": "00000000-0000-0000-0000-000000000080",
+        "template_code": "PSU-A4-80-PREVIEW",
+        "version": 1,
+        "page_width_mm": WIDTH_MM,
+        "page_height_mm": HEIGHT_MM,
+        "orientation": "portrait",
+        "layout_sha256": "0" * 64,
+        "layout": layout,
+    }
+    pdf_bytes = render_answer_sheet_pdf(
+        template=template,
+        qr_png=qr_buffer.getvalue(),
+        exam_id="PREVIEW-ONLY",
+        sheet_id="NOT-A-REAL-STUDENT",
+    )
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    pdf_path = OUT / "answer_sheet_preview.pdf"
+    png_path = OUT / "answer_sheet_preview_300dpi.png"
+    pdf_path.write_bytes(pdf_bytes)
+
+    document = fitz.open(stream=pdf_bytes, filetype="pdf")
+    if document.page_count != 1:
+        raise RuntimeError(f"Expected one PDF page, got {document.page_count}")
+    page = document[0]
+    pixmap = page.get_pixmap(matrix=fitz.Matrix(300 / 72, 300 / 72), alpha=False)
+    pixmap.save(png_path)
+
+    expected_width = round(WIDTH_MM / 25.4 * 300)
+    expected_height = round(HEIGHT_MM / 25.4 * 300)
+    if (pixmap.width, pixmap.height) != (expected_width, expected_height):
+        raise RuntimeError(
+            f"Unexpected raster size {pixmap.width}x{pixmap.height}; "
+            f"expected {expected_width}x{expected_height}"
+        )
+
+    manifest = {
+        "status": "PREVIEW_ONLY_NOT_APPROVED",
+        "questions": 80,
+        "options_per_question": 4,
+        "columns": 2,
+        "page_mm": [WIDTH_MM, HEIGHT_MM],
+        "raster_dpi": 300,
+        "raster_pixels": [pixmap.width, pixmap.height],
+        "qr_payload": "PREVIEW-ONLY|NOT-A-REAL-STUDENT|A4-80Q",
+        "note": "Software rendering preview only; not print/scan or OMR accuracy validation.",
+    }
+    (OUT / "preview_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    print(f"PDF: {pdf_path}")
+    print(f"300-DPI PNG: {png_path} ({pixmap.width}x{pixmap.height})")
+    print("PREVIEW_ONLY_NOT_APPROVED")
+
+
+if __name__ == "__main__":
+    main()
