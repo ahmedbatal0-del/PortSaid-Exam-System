@@ -125,6 +125,8 @@ def analyze_image(image_path: Path, layout: dict[str, Any], sheet_id: str,
             "form_number": form_value if form_status == "ANSWER" else "",
             "identity_status": "OK" if seat_valid and form_status == "ANSWER" else "REVIEW"
         }
+    if registration_error:
+        identity_result = {"seat_number": "", "form_number": "", "identity_status": "REVIEW"}
     rows = []
     if registration_error:
         return [{
