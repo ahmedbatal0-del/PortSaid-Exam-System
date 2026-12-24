@@ -1717,9 +1717,14 @@ def create_persistent_omr_run(
                      row.get("review_reason") or None),
                 )
             cur.execute(
-                """UPDATE omr_processing_runs SET processing_status=%s, completed_at=NOW()
+                """UPDATE omr_processing_runs
+                   SET processing_status=%s, completed_at=NOW(),
+                       detected_seat_number=%s, detected_form_number=%s,
+                       identity_status=%s
                    WHERE id=%s AND processing_status='running'""",
-                ("review_required" if needs_review else "completed", run_id),
+                ("review_required" if needs_review else "completed",
+                 detected_seat_number or None, detected_form_number or None,
+                 identity_status, run_id),
             )
             cur.execute(
                 """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
