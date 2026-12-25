@@ -744,16 +744,35 @@ function App() {
             <div className="omr-quality-grid">
               <div className="quality-metric"><small>الدرجة</small><strong>{selectedResult.score} / {selectedResult.max_score}</strong></div>
               <div className="quality-metric"><small>الحالة</small><strong>{workflowStatusLabel(selectedResult.workflow_status)}</strong></div>
-              <div className="quality-metric"><small>إعداد</small><strong>{selectedResult.prepared_by ? 'مسجل' : '—'}</strong></div>
+              <div className="quality-metric"><small>الأسئلة التي تغيرت</small><strong>{(selectedResult.answers || []).filter(answer=>answer.answer_changed).length}</strong></div>
               <div className="quality-metric"><small>المراجعة والاعتماد</small><strong>{selectedResult.reviewed_by && selectedResult.approved_by ? 'مكتملان' : 'غير مكتمل'}</strong></div>
             </div>
-            <DataTable headers={['السؤال','قراءة OMR','قرار المراجع','الإجابة المحتسبة','الإجابة النموذجية','صحيح؟','الدرجة']} rows={(selectedResult.answers || []).map(answer=>[
-              answer.question_number, answer.detected_answer || '—',
-              answer.reviewed_at ? (answer.reviewed_answer ?? 'فارغ') : 'لم تتم مراجعة الإجابة',
+            <div className="result-change-legend">
+              <span className="change-badge">إجابة تغيرت بعد المراجعة</span>
+              <span className="unchanged-badge">تمت مراجعتها دون تغيير</span>
+            </div>
+            <DataTable headers={['السؤال','قراءة OMR','إجابة المراجع','الإجابة المحتسبة','الإجابة النموذجية','صحيح؟','الدرجة','حالة التغيير']} rows={(selectedResult.answers || []).map(answer=>[
+              answer.question_number, answer.detected_answer || 'فارغ',
+              answer.reviewed_at ? (answer.reviewed_answer || 'فارغ') : 'لم تتم مراجعة الإجابة',
               answer.answer === '' || answer.answer === null ? 'فارغ' : (answer.answer || '—'),
               answer.correct_answer || '—', answer.is_correct ? 'نعم' : 'لا',
-              `${answer.marks_awarded ?? 0} / ${answer.max_marks ?? 0}`
+              `${answer.marks_awarded ?? 0} / ${answer.max_marks ?? 0}`,
+              answer.answer_changed ? <span className="change-badge">تغيرت</span> : (answer.reviewed_at ? <span className="unchanged-badge">دون تغيير</span> : '—')
             ])}/>
+            <div className="workflow-timeline">
+              <div className="panel-head"><div><h4>سجل المراجعة والاعتماد</h4><p>تسلسل الإجراءات المسجلة على هذه النتيجة</p></div></div>
+              {(selectedResult.workflow_events || []).length > 0 ? <ol className="workflow-event-list">
+                {(selectedResult.workflow_events || []).map((event,index)=><li key={`${event.action}-${index}`}>
+                  <div className="workflow-event-marker"/>
+                  <div className="workflow-event-content">
+                    <strong>{event.label}</strong>
+                    <span>{event.actor_name || 'اسم المستخدم غير متاح'}</span>
+                    <time>{event.created_at ? new Date(event.created_at).toLocaleString('ar-EG') : 'التوقيت غير متاح'}</time>
+                    {event.note && <p>{event.note}</p>}
+                  </div>
+                </li>)}
+              </ol> : <p className="timeline-empty">لا توجد أحداث تدقيق متاحة لهذه النتيجة.</p>}
+            </div>
             {selectedResult.workflow_status !== 'published' && <Field label="ملاحظة المراجع أو المعتمد">
               <textarea rows="2" value={resultNote} onChange={e=>setResultNote(e.target.value)} placeholder="ملاحظة إدارية اختيارية"/>
             </Field>}
