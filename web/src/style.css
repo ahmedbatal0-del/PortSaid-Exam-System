@@ -236,3 +236,38 @@ th{border-bottom:2px solid #d8e8f1}
   .scanner-session-tools .exam-status-filter select{flex:1;min-width:0}
   .scanner-session-tools .directory-count{white-space:normal}
 }
+
+/* Mobile usability pass: keep navigation, actions and data tables usable on phones. */
+@media(max-width:650px){
+  html,body,#root{min-width:320px;max-width:100%;overflow-x:hidden}
+  .topbar{height:auto;min-height:75px;flex-wrap:wrap;align-items:flex-start;gap:9px}
+  .topbar-heading{width:100%;min-width:0}
+  .topbar-heading>div{flex:1;min-width:0}
+  .topbar-heading h1{overflow-wrap:anywhere;line-height:1.45}
+  .top-actions{width:100%;justify-content:space-between;gap:8px}
+  .top-actions .connection{font-size:11px;white-space:nowrap}
+  .top-actions .logout-button{min-height:40px}
+  .sidebar nav{scrollbar-width:thin;overscroll-behavior-x:contain;padding-bottom:4px}
+  .nav-item{min-height:42px;flex:0 0 auto}
+  .content{min-width:0}
+  .panel{min-width:0;overflow:hidden}
+  .table-wrap{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+  .table-wrap table{min-width:620px}
+  .form-grid{gap:12px}
+  .field input,.field select,.field textarea{font-size:16px;min-height:44px}
+  .field textarea{min-height:110px}
+  button,.primary,.text-button,.small-button,.logout-button{touch-action:manipulation}
+  .primary,.text-button,.small-button{min-height:42px}
+  .panel-head{align-items:flex-start;gap:10px;flex-wrap:wrap}
+  .row-actions{width:100%}
+  .review-card,.review-history-card{min-width:0;overflow-wrap:anywhere}
+}
+@media(max-width:380px){
+  .topbar-heading>img{width:34px;height:38px}
+  .topbar-heading .eyebrow{font-size:8px}
+  .topbar-heading h1{font-size:14px}
+  .top-actions .connection{font-size:10px;padding:6px 8px}
+  .welcome{gap:10px}
+  .welcome p{line-height:1.7}
+  .stat-card{min-width:0}
+}
