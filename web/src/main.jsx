@@ -752,13 +752,14 @@ function App() {
               <div className="quality-metric"><small>مرفوضة · {scannerAggregate.percentages_of_attempts.rejected}%</small><strong>{scannerAggregate.summary.rejected}</strong></div>
               <div className="quality-metric"><small>فاشلة · {scannerAggregate.percentages_of_attempts.failed}%</small><strong>{scannerAggregate.summary.failed}</strong></div>
               <div className="quality-metric"><small>غير مصنفة · {scannerAggregate.percentages_of_attempts.unclassified}%</small><strong>{scannerAggregate.summary.unclassified}</strong></div>
+              <div className="quality-metric"><small>جلسات بها عدم اتساق في العدادات</small><strong>{scannerAggregate.summary.counter_mismatch_sessions}</strong></div>
             </div>
             <h4 className="subheading">حالة الجلسات</h4>
             <DataTable headers={['الحالة','عدد الجلسات']} rows={Object.entries(scannerAggregate.session_status_counts).map(([status,count])=>[status==='active'?'نشطة':status==='completed'?'مكتملة':status,count])}/>
             <h4 className="subheading">أسباب الرفض والفشل المسجلة</h4>
             <DataTable headers={['نوع الحدث','السبب','عدد الأحداث']} rows={scannerAggregate.reason_distribution.map(item=>[item.type,item.reason_code,item.count])}/>
             <h4 className="subheading">مقارنة الماسحات</h4>
-            <DataTable headers={['كود الماسح','الطراز','الجلسات','المحاولات','مقبولة','مرفوضة','فاشلة','أحداث مدققة']} rows={scannerAggregate.scanner_comparison.map(item=>[item.scanner_code,item.scanner_model,item.sessions,item.attempts,item.accepted,item.rejected,item.failed,item.audited_reject_fail_events])}/>
+            <DataTable headers={['كود الماسح','الطراز','الجلسات','المحاولات','مقبولة','مرفوضة','فاشلة','أحداث مدققة','تغطية التدقيق']} rows={scannerAggregate.scanner_comparison.map(item=>[item.scanner_code,item.scanner_model,item.sessions,item.attempts,item.accepted,item.rejected,item.failed,item.audited_reject_fail_events,item.audit_coverage])}/>
             <p className="quality-caveat">{scannerAggregate.interpretation_note} وتُعرض تغطية أسباب الرفض والفشل منفصلة؛ غياب حدث مدقق لا يعني عدم وقوع مشكلة.</p>
           </section>}
           <div className="scanner-session-tools">
