@@ -64,6 +64,9 @@ function App() {
   const [scannerReportName, setScannerReportName] = useState('');
   const [sessionExam, setSessionExam] = useState('');
   const [scannerSessions, setScannerSessions] = useState([]);
+  const [scannerSessionTotal, setScannerSessionTotal] = useState(0);
+  const [scannerSessionQuery, setScannerSessionQuery] = useState('');
+  const [scannerSessionStatus, setScannerSessionStatus] = useState('all');
   const [scannerCode, setScannerCode] = useState('');
   const [scannerModel, setScannerModel] = useState('');
   const [scannerSourceDevice, setScannerSourceDevice] = useState('');
@@ -291,12 +294,14 @@ function App() {
   async function loadScannerSessions(examId) {
     setSessionExam(examId);
     setScannerSessions([]);
+    setScannerSessionTotal(0);
     setSelectedSessionDetail(null);
     if (!examId) return;
     setSessionBusy(true);
     try {
       const result = await request(`/api/v1/exams/${examId}/scan-sessions?limit=100`);
       setScannerSessions(result.items || []);
+      setScannerSessionTotal(Number(result.count ?? result.items?.length ?? 0));
     } catch (e) { setNotice(e.message); }
     finally { setSessionBusy(false); }
   }
@@ -518,6 +523,12 @@ function App() {
   const title = menu.find(x => x[0] === active)?.[1] || 'لوحة المعلومات';
   const pendingReviewQueue = reviewQueue.filter(item => !item.reviewed_at);
   const reviewedHistory = reviewQueue.filter(item => item.reviewed_at);
+  const filteredScannerSessions = scannerSessions.filter(session => {
+    const haystack = [session.scanner_code, session.scanner_model, session.source_device, session.operator_name]
+      .filter(Boolean).join(' ').toLocaleLowerCase('ar');
+    return haystack.includes(scannerSessionQuery.trim().toLocaleLowerCase('ar')) &&
+      (scannerSessionStatus === 'all' || session.status === scannerSessionStatus);
+  });
 
   if (!token) return <div className="login-screen"><form className="login-card" onSubmit={login}><div className="login-brand"><img src="https://beta.psu.edu.eg/wp-content/uploads/2025/08/psu-logo.png" alt="شعار جامعة بورسعيد" /><div><span>جامعة بورسعيد</span><small>بوابة التصحيح الإلكتروني</small></div></div><h1>نظام التصحيح الإلكتروني</h1><p>منظومة جامعية لإدارة الامتحانات والتصحيح</p>{loginError && <div className="notice">{loginError}</div>}<label className="field">اسم المستخدم<input required value={loginUser} onChange={e=>setLoginUser(e.target.value)}/></label><label className="field">كلمة المرور<input required type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)}/></label><button className="primary">تسجيل الدخول</button></form></div>;
 
@@ -628,9 +639,14 @@ function App() {
         {active === 'scanner-sessions' && <section className="panel">
           <div className="panel-head"><div><h3>إدارة جلسات المسح الضوئي</h3><p>فتح جلسة مرتبطة بامتحان وماسح ومشغل، ومتابعة الصفحات المقبولة والمرفوضة والفاشلة.</p></div><span className="tag">تشغيل وتتبع</span></div>
           <div className="form-grid">
-            <Field label="الامتحان"><select value={sessionExam} onChange={event=>loadScannerSessions(event.target.value)}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
-            <div className="field"><span>عدد الجلسات</span><strong>{scannerSessions.length}</strong></div>
-            <div className="field"><span>جلسات نشطة</span><strong>{scannerSessions.filter(session=>session.status==='active').length}</strong></div>
+            <Field label="الامتحان"><select value={sessionExam} onChange={event=>{setScannerSessionQuery('');setScannerSessionStatus('all');loadScannerSessions(event.target.value);}}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
+            <div className="field"><span>إجمالي الجلسات المسجلة</span><strong>{scannerSessionTotal}</strong></div>
+            <div className="field"><span>جلسات نشطة (ضمن المحمّل)</span><strong>{scannerSessions.filter(session=>session.status==='active').length}</strong></div>
+          </div>
+          <div className="scanner-session-tools">
+            <label className="search-field"><Search size={17}/><input type="search" value={scannerSessionQuery} onChange={event=>setScannerSessionQuery(event.target.value)} placeholder="ابحث بكود الماسح أو الطراز أو المشغل أو الموقع..." aria-label="البحث في جلسات المسح"/></label>
+            <label className="exam-status-filter"><span>حالة الجلسة</span><select value={scannerSessionStatus} onChange={event=>setScannerSessionStatus(event.target.value)} aria-label="تصفية جلسات المسح حسب الحالة"><option value="all">كل الحالات</option><option value="active">نشطة</option><option value="completed">مكتملة</option></select></label>
+            <span className="directory-count">عرض {filteredScannerSessions.length} من {scannerSessions.length} جلسة محمّلة</span>
           </div>
           <form className="form-grid" onSubmit={createScannerSession}>
             <Field label="كود الماسح"><input required minLength="2" maxLength="60" value={scannerCode} onChange={event=>setScannerCode(event.target.value)} placeholder="SCN-01"/></Field>
@@ -639,8 +655,8 @@ function App() {
             <button className="primary" disabled={!sessionExam || sessionBusy}>بدء جلسة المسح</button>
           </form>
           {sessionBusy && <div className="notice">جارٍ تنفيذ الطلب...</div>}
-          <DataTable headers={['كود الماسح','الطراز','المشغل','الحالة','إجمالي المحاولات','مقبولة','مرفوضة','فاشلة','بدء الجلسة','الإجراءات']} rows={scannerSessions.map(session=>[
-            session.scanner_code || '—', session.scanner_model || '—', session.operator_name || '—',
+          <DataTable headers={['كود الماسح','الطراز','المشغل','الحالة','إجمالي المحاولات','مقبولة','مرفوضة','فاشلة','بدء الجلسة','الإجراءات']} rows={filteredScannerSessions.map(session=>[
+            session.scanner_code || '—', session.scanner_model || '—', session.operator_name || session.source_device || '—',
             session.status==='active'?'نشطة':session.status==='completed'?'مكتملة':session.status,
             session.total_pages, session.accepted_pages, session.rejected_pages, session.failed_pages,
             session.started_at ? new Date(session.started_at).toLocaleString('ar-EG') : '—',
