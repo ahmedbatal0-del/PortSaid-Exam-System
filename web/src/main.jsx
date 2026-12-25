@@ -41,6 +41,8 @@ function App() {
   const [manualGradeResult, setManualGradeResult] = useState(null);
   const [resultsExam, setResultsExam] = useState('');
   const [examResults, setExamResults] = useState([]);
+  const [resultsQuery, setResultsQuery] = useState('');
+  const [resultsStatusFilter, setResultsStatusFilter] = useState('all');
   const [selectedResult, setSelectedResult] = useState(null);
   const [resultNote, setResultNote] = useState('');
   const [resultsBusy, setResultsBusy] = useState(false);
@@ -635,6 +637,13 @@ function App() {
     ['settings', 'الإعدادات', Settings]
   ];
   const title = menu.find(x => x[0] === active)?.[1] || 'لوحة المعلومات';
+  const filteredExamResults = examResults.filter(result => {
+    const query = resultsQuery.trim().toLocaleLowerCase('ar');
+    const haystack = [result.student_code, result.full_name, workflowStatusLabel(result.workflow_status), result.grading_version]
+      .filter(value => value !== null && value !== undefined).join(' ').toLocaleLowerCase('ar');
+    return haystack.includes(query) &&
+      (resultsStatusFilter === 'all' || result.workflow_status === resultsStatusFilter);
+  });
   const pendingReviewQueue = reviewQueue.filter(item => !item.reviewed_at);
   const reviewedHistory = reviewQueue.filter(item => item.reviewed_at);
   const filteredScannerSessions = scannerSessions.filter(session => {
@@ -715,7 +724,14 @@ function App() {
             <button className="primary" disabled={!resultsExam || resultsBusy || exams.find(x=>x.id===resultsExam)?.status!=='closed' || !examResults.length || examResults.some(x=>x.workflow_status!=='approved')} onClick={publishExamResults}>نشر النتائج المعتمدة</button>
           </div>
           {resultsBusy && <div className="notice">جارٍ تنفيذ العملية...</div>}
-          <DataTable headers={['الرقم الجامعي','اسم الطالب','الدرجة','الحالة','إصدار التصحيح','التفاصيل']} rows={examResults.map(result=>[
+          <div className="results-directory-tools">
+            <label className="search-field"><Search size={17}/><input type="search" value={resultsQuery} onChange={e=>setResultsQuery(e.target.value)} placeholder="ابحث بالاسم أو الرقم الجامعي..." aria-label="البحث في نتائج الطلاب"/></label>
+            <label className="exam-status-filter"><span>حالة النتيجة</span><select value={resultsStatusFilter} onChange={e=>setResultsStatusFilter(e.target.value)} aria-label="تصفية النتائج حسب الحالة">
+              <option value="all">كل الحالات</option><option value="draft">مسودة</option><option value="reviewed">تمت المراجعة</option><option value="approved">معتمدة</option><option value="published">منشورة</option>
+            </select></label>
+            <span className="directory-count">عرض {filteredExamResults.length} من {examResults.length} نتيجة</span>
+          </div>
+          <DataTable headers={['الرقم الجامعي','اسم الطالب','الدرجة','الحالة','إصدار التصحيح','التفاصيل']} rows={filteredExamResults.map(result=>[
             result.student_code, result.full_name, `${result.score} / ${result.max_score}`,
             workflowStatusLabel(result.workflow_status), result.grading_version,
             <button className="text-button" onClick={()=>inspectExamResult(result.id)}>عرض النتيجة</button>
