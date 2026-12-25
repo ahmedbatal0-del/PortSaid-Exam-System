@@ -346,6 +346,13 @@ def test_personalized_sheet_to_published_omr_result(
         assert approved.status_code == 200, approved.text
         assert approved.json()["workflow_status"] == "approved"
 
+        # The graded-sheet PDF must remain unavailable until publication.
+        premature_sheet_pdf = client.get(
+            f"/api/v1/exam-results/{result_id}/graded-sheet.pdf",
+            headers=approver_headers,
+        )
+        assert premature_sheet_pdf.status_code == 409, premature_sheet_pdf.text
+
         publisher_headers = _login(
             client, usernames["publisher"], passwords["publisher"]
         )
@@ -356,6 +363,15 @@ def test_personalized_sheet_to_published_omr_result(
         assert published.status_code == 200, published.text
         assert published.json()["workflow_status"] == "published"
         assert published.json()["published_count"] == 1
+
+        graded_sheet_pdf = client.get(
+            f"/api/v1/exam-results/{result_id}/graded-sheet.pdf",
+            headers=publisher_headers,
+        )
+        assert graded_sheet_pdf.status_code == 200, graded_sheet_pdf.text
+        assert graded_sheet_pdf.headers["content-type"].startswith("application/pdf")
+        assert graded_sheet_pdf.content.startswith(b"%PDF-")
+        assert len(graded_sheet_pdf.content) > 1000
 
         exported = client.get(
             f"/api/v1/exams/{exam_id}/results/export.csv",
@@ -401,3 +417,4 @@ def test_personalized_sheet_to_published_omr_result(
     assert run_status == "completed"
     assert "answer_sheet.received" in audit_actions
     assert "exam.results.published" in audit_actions
+    assert "exam_result.graded_sheet.exported" in audit_actions
