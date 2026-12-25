@@ -7,6 +7,7 @@ import base64
 import io
 import os
 import uuid
+import zipfile
 from datetime import date
 from decimal import Decimal
 
@@ -373,6 +374,21 @@ def test_personalized_sheet_to_published_omr_result(
         assert graded_sheet_pdf.content.startswith(b"%PDF-")
         assert len(graded_sheet_pdf.content) > 1000
 
+        bulk_graded_sheets = client.get(
+            f"/api/v1/exams/{exam_id}/graded-sheets.zip",
+            headers=publisher_headers,
+        )
+        assert bulk_graded_sheets.status_code == 200, bulk_graded_sheets.text
+        assert bulk_graded_sheets.headers["content-type"].startswith("application/zip")
+        with zipfile.ZipFile(io.BytesIO(bulk_graded_sheets.content)) as archive:
+            names = archive.namelist()
+            assert "index.csv" in names
+            assert "README.txt" in names
+            pdf_names = [name for name in names if name.endswith(".pdf")]
+            assert len(pdf_names) == 1
+            assert archive.read(pdf_names[0]).startswith(b"%PDF-")
+            assert "طالب اختبار دورة الورقة" in archive.read("index.csv").decode("utf-8-sig")
+
         exported = client.get(
             f"/api/v1/exams/{exam_id}/results/export.csv",
             headers=publisher_headers,
@@ -418,3 +434,8 @@ def test_personalized_sheet_to_published_omr_result(
     assert "answer_sheet.received" in audit_actions
     assert "exam.results.published" in audit_actions
     assert "exam_result.graded_sheet.exported" in audit_actions
+    assert "exam_results.graded_sheets.bulk_exported" in {
+        row[0] for row in connection.execute(
+            "SELECT action FROM audit_logs WHERE entity_id=%s", (exam_id,)
+        ).fetchall()
+    }
