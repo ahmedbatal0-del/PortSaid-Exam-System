@@ -1449,6 +1449,12 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
                ORDER BY created_at""",
             (session_id,),
         ).fetchall()
+        rejected_event = connection.execute(
+            """SELECT details FROM audit_logs
+               WHERE entity_type = 'scan_batch' AND entity_id = %s
+                 AND action = 'scanner_page.rejected'""",
+            (session_id,),
+        ).fetchone()
     assert stored == (
         "completed", "SCN-TEST-01", "Synthetic Scanner Model",
         2, 1, 1, 0, stored[-1],
@@ -1459,12 +1465,6 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
         "scanner_page.rejected",
         "scanner_session.completed",
     ]
-    rejected_event = connection.execute(
-        """SELECT details FROM audit_logs
-           WHERE entity_type = 'scan_batch' AND entity_id = %s
-             AND action = 'scanner_page.rejected'""",
-        (session_id,),
-    ).fetchone()
     assert rejected_event[0]["reason_code"] == "http_409"
     assert rejected_event[0]["total_pages"] == 2
     assert rejected_event[0]["rejected_pages"] == 1
