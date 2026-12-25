@@ -99,3 +99,19 @@
 .login-logo{display:none}
 .tag{color:#805f00;background:#fff8cf}
 @media(max-width:650px){.brand-mark{width:42px;height:42px}.brand{padding-bottom:10px}}
+
+
+/* Institutional lockup in the dashboard chrome */
+.topbar-heading{display:flex;align-items:center;gap:12px;min-width:0}
+.topbar-heading>img{width:48px;height:52px;object-fit:contain;padding:2px;border-left:1px solid #e3edf4}
+.topbar-heading>div{min-width:0}
+.topbar-heading .eyebrow{color:#176b9c;font-weight:700}
+.welcome-icon{background:#fff;border:2px solid #f2d94e;border-radius:18px;padding:7px;overflow:hidden}
+.welcome-icon img{width:100%;height:100%;object-fit:contain;display:block}
+@media(max-width:650px){
+ .topbar-heading{gap:8px}
+ .topbar-heading>img{width:38px;height:42px}
+ .topbar{padding:10px 12px}
+ .welcome-icon{width:58px;height:58px;padding:4px;border-radius:13px}
+}
+@media(max-width:420px){.topbar-heading .eyebrow{font-size:9px}.topbar-heading h1{font-size:15px}}
