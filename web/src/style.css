@@ -61,3 +61,41 @@
 .scanner-coverage{margin:8px 0 18px}
 .scanner-report-note{margin-top:12px;padding:12px;border-radius:9px;background:#f5f8fa;color:#536a7d;font-size:12px;line-height:1.8}
 @media(max-width:520px){.scanner-report-import{align-items:stretch}.scanner-report-import .field{min-width:100%}.scanner-report-meta{display:grid;gap:8px}}
+
+
+/* Port Said University visual identity */
+:root{
+  --psu-navy:#12324d;
+  --psu-blue:#258cc4;
+  --psu-blue-deep:#176b9c;
+  --psu-gold:#f2d94e;
+  --psu-red:#ed2939;
+  --psu-ink:#17344b;
+  --psu-soft:#eef6fb;
+}
+.sidebar{background:linear-gradient(180deg,#12324d 0%,#0d2942 100%)}
+.brand{gap:11px;padding-bottom:30px}
+.brand-mark{width:48px;height:48px;border-radius:12px;background:#fff;border:2px solid #258cc4;overflow:hidden;display:grid;place-items:center;flex-shrink:0}
+.brand-mark img{width:100%;height:100%;object-fit:contain;padding:2px}
+.nav-item:hover,.nav-item.selected{background:#1c4b6c}
+.nav-item.selected{box-shadow:inset -3px 0 #f2d94e}
+.topbar{border-bottom:2px solid #e7f0f6}
+.topbar h1{color:#12324d}
+.welcome{background:linear-gradient(110deg,#12324d 0%,#176b9c 100%);border-bottom:4px solid #f2d94e}
+.welcome span{color:#f2d94e}
+.welcome-icon{color:#f2d94e}
+.stat-icon{background:#eaf5fb;color:#176b9c}
+.primary{background:#176b9c}
+.primary:hover{background:#12577f}
+.text-button{background:#edf6fb;color:#176b9c}
+.field input:focus,.field select:focus{border-color:#258cc4;box-shadow:0 0 0 3px #258cc422}
+.login-screen{background:radial-gradient(circle at 15% 15%,#258cc455,transparent 35%),linear-gradient(135deg,#102b46,#176b9c)}
+.login-card{border-top:5px solid #f2d94e}
+.login-brand{display:flex;align-items:center;gap:13px;padding-bottom:8px;border-bottom:1px solid #e7eef4}
+.login-brand img{width:74px;height:82px;object-fit:contain}
+.login-brand div{display:grid;gap:4px}
+.login-brand span{font-size:15px;font-weight:800;color:#12324d}
+.login-brand small{font-size:11px;color:#71869a}
+.login-logo{display:none}
+.tag{color:#805f00;background:#fff8cf}
+@media(max-width:650px){.brand-mark{width:42px;height:42px}.brand{padding-bottom:10px}}
