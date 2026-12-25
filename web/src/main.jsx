@@ -297,7 +297,7 @@ function App() {
     setScannerAggregate(null);
     if (!examId) return;
     try {
-      const report = await request(\`/api/v1/exams/\${examId}/scan-sessions/aggregate\`);
+      const report = await request(`/api/v1/exams/${examId}/scan-sessions/aggregate`);
       setScannerAggregate(report);
     } catch (e) { setNotice(e.message); }
   }
@@ -306,7 +306,7 @@ function App() {
     if (!examId) return;
     setSessionBusy(true);
     try {
-      const response = await fetch(API + \`/api/v1/exams/\${examId}/scan-sessions/aggregate.csv\`, {
+      const response = await fetch(API + `/api/v1/exams/${examId}/scan-sessions/aggregate.csv`, {
         headers: { Authorization: 'Bearer ' + token }
       });
       if (!response.ok) {
