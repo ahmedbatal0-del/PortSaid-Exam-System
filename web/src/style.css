@@ -145,3 +145,41 @@ th{border-bottom:2px solid #d8e8f1}
     transition-duration:.01ms!important;
   }
 }
+
+
+/* Student directory search */
+.student-directory-tools{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin:18px 0 12px;
+  flex-wrap:wrap;
+}
+.search-field{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  width:min(100%,420px);
+  min-height:44px;
+  padding:0 12px;
+  color:#176b9c;
+  background:#f7fbfd;
+  border:1px solid #d8e8f1;
+  border-radius:10px;
+}
+.search-field:focus-within{
+  border-color:#258cc4;
+  box-shadow:0 0 0 3px #258cc422;
+}
+.search-field input{
+  width:100%;
+  min-width:0;
+  border:0;
+  outline:0;
+  background:transparent;
+  color:#17344b;
+  font:inherit;
+}
+.search-field input:focus-visible{outline:0;box-shadow:none}
+.directory-count{color:#60798b;font-size:12px;font-weight:700}
