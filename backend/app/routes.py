@@ -1331,17 +1331,22 @@ def _build_exam_scanner_aggregate(exam_id: UUID, user):
         events = cur.fetchall()
 
     total = {"sessions": len(sessions), "attempts": 0, "accepted": 0,
-             "rejected": 0, "failed": 0, "unclassified": 0}
+             "rejected": 0, "failed": 0, "unclassified": 0,
+             "counter_mismatch_sessions": 0, "counter_mismatch_pages": 0}
     status_counts = {}
     scanners = {}
-    session_ids = {str(row["id"]) for row in sessions}
     for row in sessions:
         status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
         attempts = int(row["total_pages"] or 0)
         accepted = int(row["accepted_pages"] or 0)
         rejected = int(row["rejected_pages"] or 0)
         failed = int(row["failed_pages"] or 0)
-        unclassified = max(0, attempts - accepted - rejected - failed)
+        classified = accepted + rejected + failed
+        unclassified = max(0, attempts - classified)
+        mismatch_pages = max(0, classified - attempts)
+        if mismatch_pages:
+            total["counter_mismatch_sessions"] += 1
+            total["counter_mismatch_pages"] += mismatch_pages
         for key, value in (("attempts", attempts), ("accepted", accepted),
                            ("rejected", rejected), ("failed", failed),
                            ("unclassified", unclassified)):
@@ -1433,6 +1438,8 @@ def export_exam_scanner_aggregate(
     write_row(["مرفوضة", report["summary"]["rejected"], report["percentages_of_attempts"]["rejected"]])
     write_row(["فاشلة", report["summary"]["failed"], report["percentages_of_attempts"]["failed"]])
     write_row(["غير مصنفة", report["summary"]["unclassified"], report["percentages_of_attempts"]["unclassified"]])
+    write_row(["جلسات بها عدم اتساق في العدادات", report["summary"]["counter_mismatch_sessions"]])
+    write_row(["صفحات زيادة في مجموع الفئات مقارنة بالإجمالي", report["summary"]["counter_mismatch_pages"]])
     write_row([])
     write_row(["الحالة", "عدد الجلسات"])
     for key, value in report["session_status_counts"].items():
