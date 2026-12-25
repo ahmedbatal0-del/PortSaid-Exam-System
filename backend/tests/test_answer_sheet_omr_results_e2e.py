@@ -423,6 +423,10 @@ def test_personalized_sheet_to_published_omr_result(
                 (exam_id, sheet_id, result_id),
             ).fetchall()
         }
+        bulk_export_audited = connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM audit_logs WHERE entity_id=%s AND action='exam_results.graded_sheets.bulk_exported')",
+            (exam_id,),
+        ).fetchone()[0]
 
     assert persisted[0] == Decimal("10.00")
     assert persisted[1] == "published"
@@ -434,8 +438,4 @@ def test_personalized_sheet_to_published_omr_result(
     assert "answer_sheet.received" in audit_actions
     assert "exam.results.published" in audit_actions
     assert "exam_result.graded_sheet.exported" in audit_actions
-    assert "exam_results.graded_sheets.bulk_exported" in {
-        row[0] for row in connection.execute(
-            "SELECT action FROM audit_logs WHERE entity_id=%s", (exam_id,)
-        ).fetchall()
-    }
+    assert bulk_export_audited is True
