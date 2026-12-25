@@ -216,3 +216,23 @@ th{border-bottom:2px solid #d8e8f1}
   outline:3px solid #258cc4;
   outline-offset:2px;
 }
+
+
+/* Scanner-session directory controls */
+.scanner-session-tools{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:12px;
+  margin:18px 0 12px;
+}
+.scanner-session-tools .search-field{flex:1 1 300px;width:auto}
+.scanner-session-tools .exam-status-filter{flex:0 1 auto}
+.scanner-session-tools .directory-count{white-space:nowrap}
+@media(max-width:640px){
+  .scanner-session-tools{align-items:stretch}
+  .scanner-session-tools .search-field,
+  .scanner-session-tools .exam-status-filter{flex:1 1 100%;width:100%}
+  .scanner-session-tools .exam-status-filter select{flex:1;min-width:0}
+  .scanner-session-tools .directory-count{white-space:normal}
+}
