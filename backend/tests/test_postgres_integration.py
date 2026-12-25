@@ -1426,6 +1426,7 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
         assert aggregate_data["summary"] == {
             "sessions": 1, "attempts": 2, "accepted": 1,
             "rejected": 1, "failed": 0, "unclassified": 0,
+            "counter_mismatch_sessions": 0, "counter_mismatch_pages": 0,
         }
         assert aggregate_data["percentages_of_attempts"]["accepted"] == 50.0
         assert aggregate_data["percentages_of_attempts"]["rejected"] == 50.0
