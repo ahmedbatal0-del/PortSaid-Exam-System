@@ -309,10 +309,18 @@ def get_exam_result(
 ):
     with connect() as conn, conn.cursor() as cur:
         cur.execute(
-            """SELECT r.*, s.student_code, s.full_name, e.faculty_id, e.answer_key
+            """SELECT r.*, s.student_code, s.full_name, e.faculty_id, e.answer_key,
+                      preparer.full_name AS prepared_by_name,
+                      reviewer.full_name AS reviewed_by_name,
+                      approver.full_name AS approved_by_name,
+                      publisher.full_name AS published_by_name
                FROM exam_results r
                JOIN students s ON s.id=r.student_id
                JOIN exams e ON e.id=r.exam_id
+               LEFT JOIN users preparer ON preparer.id=r.prepared_by
+               LEFT JOIN users reviewer ON reviewer.id=r.reviewed_by
+               LEFT JOIN users approver ON approver.id=r.approved_by
+               LEFT JOIN users publisher ON publisher.id=r.published_by
                WHERE r.id=%s""",
             (result_id,),
         )
@@ -330,6 +338,46 @@ def get_exam_result(
             (result["exam_id"], result["answer_sheet_id"]),
         )
         answers = cur.fetchall()
+        cur.execute(
+            """SELECT al.action, al.details, al.created_at, u.full_name AS actor_name
+               FROM audit_logs al
+               LEFT JOIN users u ON u.id=al.actor_id
+               WHERE al.entity_type='exam_result' AND al.entity_id=%s
+                 AND al.action IN (
+                   'exam_result.omr_prepared',
+                   'exam_result.reviewed',
+                   'exam_result.approved'
+                 )
+               ORDER BY al.created_at, al.id""",
+            (result_id,),
+        )
+        audit_events = cur.fetchall()
+
+    event_labels = {
+        "exam_result.omr_prepared": "إعداد النتيجة",
+        "exam_result.reviewed": "المراجعة المستقلة",
+        "exam_result.approved": "الاعتماد الإداري",
+    }
+    workflow_events = [
+        {
+            "action": event["action"],
+            "label": event_labels.get(event["action"], event["action"]),
+            "actor_name": event["actor_name"],
+            "created_at": event["created_at"],
+            "note": (event["details"] or {}).get("note"),
+        }
+        for event in audit_events
+    ]
+    if result["published_at"] is not None:
+        workflow_events.append({
+            "action": "exam.results.published",
+            "label": "نشر النتيجة",
+            "actor_name": result["published_by_name"],
+            "created_at": result["published_at"],
+            "note": None,
+        })
+    workflow_events.sort(key=lambda event: event["created_at"])
+
     return {
         "result_id": result["id"], "exam_id": result["exam_id"],
         "student_id": result["student_id"], "student_code": result["student_code"],
@@ -338,6 +386,13 @@ def get_exam_result(
         "grading_version": result["grading_version"], "prepared_by": result["prepared_by"],
         "reviewed_by": result["reviewed_by"], "approved_by": result["approved_by"],
         "published_at": result["published_at"],
+        "prepared_at": result["prepared_at"], "reviewed_at": result["reviewed_at"],
+        "approved_at": result["approved_at"], "published_by": result["published_by"],
+        "prepared_by_name": result["prepared_by_name"],
+        "reviewed_by_name": result["reviewed_by_name"],
+        "approved_by_name": result["approved_by_name"],
+        "published_by_name": result["published_by_name"],
+        "workflow_events": workflow_events,
         "answers": [
             {
                 "question_number": row["question_number"],
@@ -345,6 +400,11 @@ def get_exam_result(
                 "reviewed_answer": row["reviewed_answer"],
                 "reviewed_at": row["reviewed_at"],
                 "answer": row["reviewed_answer"] if row["reviewed_at"] is not None else row["detected_answer"],
+                "answer_changed": (
+                    row["reviewed_at"] is not None
+                    and (row["detected_answer"] or "").strip().upper()
+                        != (row["reviewed_answer"] or "").strip().upper()
+                ),
                 "correct_answer": result["answer_key"].get(str(row["question_number"])),
                 "is_correct": (
                     (row["reviewed_answer"] if row["reviewed_at"] is not None else row["detected_answer"])
