@@ -224,13 +224,18 @@ def render_answer_sheet_pdf(*, template, qr_png: bytes, exam_id: str, sheet_id: 
         pdf.setFillColor(colors.black)
         pdf.setFont("Helvetica-Bold", 7)
         pdf.drawRightString(max(0.06 * page_width, fx - 18), fy + fh * 0.28, str(question["question_no"]))
+        # Print A/B/C/D once above each 40-question column, not beside every bubble.
+        if int(question["question_no"]) in (1, 41, 81):
+            header_y = fy + fh + 8
+            pdf.setFont("Helvetica-Bold", 6.5)
+            for option, roi in question["options"].items():
+                hx, hy, hw, hh = normalized_roi_to_pdf(roi, page_width, page_height)
+                pdf.drawCentredString(hx + hw / 2, header_y, str(option))
         for option, roi in question["options"].items():
             x, y, w, h = normalized_roi_to_pdf(roi, page_width, page_height)
             diameter = min(w, h) * 0.78
             center_x, center_y = x + w / 2, y + h / 2
             pdf.circle(center_x, center_y, diameter / 2, stroke=1, fill=0)
-            pdf.setFont("Helvetica", 6)
-            pdf.drawString(x + w + 1.5, center_y - 2, str(option)[:3])
 
     pdf.setFont("Helvetica", 5)
     pdf.drawString(
