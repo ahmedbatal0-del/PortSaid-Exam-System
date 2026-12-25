@@ -1439,10 +1439,20 @@ async def receive_answer_sheet(
             )
         sheet_id_text, token, image_format = read_identity_qr(content)
     except HTTPException as exc:
-        record_scan_batch_failure(\n            scan_batch_id, failed=exc.status_code >= 500, actor_id=user["id"],\n            reason_code=f"http_{exc.status_code}",\n        )
+        record_scan_batch_failure(
+            scan_batch_id,
+            failed=exc.status_code >= 500,
+            actor_id=user["id"],
+            reason_code=f"http_{exc.status_code}",
+        )
         raise
     except Exception:
-        record_scan_batch_failure(\n            scan_batch_id, failed=True, actor_id=user["id"], reason_code="processing_error"\n        )
+        record_scan_batch_failure(
+            scan_batch_id,
+            failed=True,
+            actor_id=user["id"],
+            reason_code="processing_error",
+        )
         raise
     token_hash = hashlib.sha256(token.encode("ascii")).digest()
     image_digest = hashlib.sha256(content).hexdigest()
@@ -1575,11 +1585,21 @@ async def receive_answer_sheet(
         }
     except HTTPException as exc:
         cleanup_upload_paths(temporary_path, stored_path)
-        record_scan_batch_failure(scan_batch_id, failed=exc.status_code >= 500)
+        record_scan_batch_failure(
+            scan_batch_id,
+            failed=exc.status_code >= 500,
+            actor_id=user["id"],
+            reason_code=f"http_{exc.status_code}",
+        )
         raise
     except Exception as exc:
         cleanup_upload_paths(temporary_path, stored_path)
-        record_scan_batch_failure(scan_batch_id, failed=True)
+        record_scan_batch_failure(
+            scan_batch_id,
+            failed=True,
+            actor_id=user["id"],
+            reason_code="storage_error",
+        )
         raise HTTPException(
             status_code=503, detail="Could not store answer sheet"
         ) from exc
