@@ -406,17 +406,6 @@ def export_published_graded_answer_sheet(
             exam_title = str(result["exam_title"])
             course_name = str(result["course_name"])
 
-            cur.execute(
-                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
-                   VALUES (%s, 'exam_result.graded_sheet.exported', 'exam_result', %s, %s)""",
-                (user["id"], result_id, Jsonb({
-                    "answer_sheet_id": str(result["answer_sheet_id"]),
-                    "workflow_status": "published",
-                    "source_image_sha256": digest,
-                    "format": "pdf",
-                })),
-            )
-
         with Image.open(io.BytesIO(image_bytes)) as source:
             if source.format not in {"JPEG", "PNG"}:
                 raise HTTPException(status_code=415, detail="Only JPEG and PNG source scans can be exported")
@@ -460,6 +449,17 @@ def export_published_graded_answer_sheet(
         pdf.showPage()
         pdf.save()
         content = output.getvalue()
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, 'exam_result.graded_sheet.exported', 'exam_result', %s, %s)""",
+                (user["id"], result_id, Jsonb({
+                    "answer_sheet_id": str(result["answer_sheet_id"]),
+                    "workflow_status": "published",
+                    "source_image_sha256": digest,
+                    "format": "pdf",
+                })),
+            )
         filename = "graded-answer-sheet-" + str(result_id) + ".pdf"
         return StreamingResponse(
             iter([content]),
