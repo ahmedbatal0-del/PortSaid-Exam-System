@@ -17,7 +17,13 @@ public sealed class MainForm : Form
     private readonly Button _refreshButton = new() { Text = "تحديث الامتحانات والجلسات", AutoSize = true, Enabled = false };
     private readonly ComboBox _examBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 390, Enabled = false };
     private readonly TextBox _scannerCode = new() { Text = "SCN-01", Width = 150 };
-    private readonly TextBox _scannerModel = new() { Width = 220 };
+    private readonly ComboBox _scannerModel = new()
+    {
+        Width = 300,
+        DropDownStyle = ComboBoxStyle.DropDown,
+        AutoCompleteMode = AutoCompleteMode.SuggestAppend,
+        AutoCompleteSource = AutoCompleteSource.ListItems
+    };
     private readonly TextBox _sourceDevice = new() { Width = 220 };
     private readonly Button _startButton = new() { Text = "بدء جلسة المسح", AutoSize = true, Enabled = false };
     private readonly ComboBox _sessionBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 390, Enabled = false };
@@ -52,6 +58,8 @@ public sealed class MainForm : Form
         RightToLeft = RightToLeft.Yes;
         RightToLeftLayout = true;
         Font = new Font("Segoe UI", 10);
+        _scannerModel.Items.AddRange(ScannerModelCatalog);
+        _scannerModel.Text = "";
 
         var root = new TableLayoutPanel
         {
@@ -106,6 +114,29 @@ public sealed class MainForm : Form
         };
         FormClosed += (_, _) => _http.Dispose();
     }
+
+    private static readonly string[] ScannerModelCatalog =
+    [
+        "Toshiba e-STUDIO 3008A",
+        "Fujitsu fi-8170",
+        "Fujitsu fi-8190",
+        "Fujitsu fi-8040",
+        "Ricoh fi-800R",
+        "Epson WorkForce DS-530 II",
+        "Epson WorkForce DS-870",
+        "Epson WorkForce DS-970",
+        "Canon imageFORMULA DR-C240",
+        "Canon imageFORMULA DR-M260",
+        "Brother ADS-4700W",
+        "Brother ADS-4900W",
+        "HP ScanJet Pro 3000 s4",
+        "HP ScanJet Pro 4500 fn1",
+        "Kodak Alaris S2050",
+        "Kodak Alaris S2070",
+        "Panasonic KV-S1028Y",
+        "Panasonic KV-S1057C",
+        "ماسح آخر - أدخل الطراز يدويًا"
+    ];
 
     private static Label Header(string text) => new()
     {
