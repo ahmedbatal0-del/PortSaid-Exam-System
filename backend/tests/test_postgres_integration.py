@@ -459,9 +459,9 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
                RETURNING id""",
             (faculty_id, "مقرر اصطناعي", "امتحان تصحيح تجريبي"),
         ).fetchone()[0]
-        connection.execute(
+        connection.executemany(
             "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
-            (exam_id, student_id),
+            [(exam_id, student_id), (exam_id, post_close_student_id)],
         )
 
     with TestClient(app) as client:
@@ -1293,6 +1293,11 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
                VALUES (%s, %s, %s) RETURNING id""",
             (f"SCN-STU-{uuid.uuid4().hex[:10]}", "Synthetic Scanner Student", faculty_id),
         ).fetchone()[0]
+        post_close_student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"SCN-CLOSED-{uuid.uuid4().hex[:10]}", "Synthetic Post-Close Student", faculty_id),
+        ).fetchone()[0]
         user_id = connection.execute(
             """INSERT INTO users (username, password_hash, full_name, role)
                VALUES (%s, %s, %s, 'super_admin') RETURNING id""",
@@ -1401,7 +1406,33 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
         )
         assert repeated.status_code == 409
 
+        post_close_identity = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheet-identities",
+            headers=headers,
+            json={"student_id": str(post_close_student_id)},
+        )
+        assert post_close_identity.status_code == 201, post_close_identity.text
+        post_close_qr = Image.open(
+            io.BytesIO(base64.b64decode(post_close_identity.json()["qr_code_png_base64"]))
+        ).convert("RGB")
+        post_close_paper = Image.new("RGB", (1200, 1600), "white")
+        post_close_paper.paste(post_close_qr, (80, 80))
+        post_close_buffer = io.BytesIO()
+        post_close_paper.save(post_close_buffer, format="PNG")
+        rejected_after_close = client.post(
+            f"/api/v1/exams/{exam_id}/answer-sheets/intake",
+            headers=headers,
+            data={"scan_batch_id": session_id},
+            files={"file": ("post-close.png", post_close_buffer.getvalue(), "image/png")},
+        )
+        assert rejected_after_close.status_code == 409
+
     with psycopg.connect(test_database_url) as connection:
+        post_close_sheet = connection.execute(
+            "SELECT status, received_at FROM answer_sheets WHERE id = %s",
+            (post_close_identity.json()["answer_sheet_id"],),
+        ).fetchone()
+        assert post_close_sheet == ("issued", None)
         stored = connection.execute(
             """SELECT status, scanner_code, scanner_model, total_pages,
                       accepted_pages, rejected_pages, failed_pages, completed_at
