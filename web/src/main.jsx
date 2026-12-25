@@ -73,6 +73,7 @@ function App() {
   const [selectedSessionDetail, setSelectedSessionDetail] = useState(null);
   const [sessionSheetQuery, setSessionSheetQuery] = useState('');
   const [sessionBusy, setSessionBusy] = useState(false);
+  const [scannerAggregate, setScannerAggregate] = useState(null);
   const [intakeScanBatchId, setIntakeScanBatchId] = useState('');
 
   async function request(path, options = {}) {
@@ -292,8 +293,43 @@ function App() {
   }
 
 
+  async function loadScannerAggregate(examId) {
+    setScannerAggregate(null);
+    if (!examId) return;
+    try {
+      const report = await request(\`/api/v1/exams/\${examId}/scan-sessions/aggregate\`);
+      setScannerAggregate(report);
+    } catch (e) { setNotice(e.message); }
+  }
+
+  async function exportScannerAggregate(examId) {
+    if (!examId) return;
+    setSessionBusy(true);
+    try {
+      const response = await fetch(API + \`/api/v1/exams/\${examId}/scan-sessions/aggregate.csv\`, {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.detail || 'تعذر تصدير التقرير التجميعي');
+      }
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'exam-scan-aggregate-' + examId + '.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      setNotice('تم تجهيز التقرير التجميعي لجلسات المسح بصيغة CSV.');
+    } catch (e) { setNotice(e.message); }
+    finally { setSessionBusy(false); }
+  }
+
   async function loadScannerSessions(examId) {
     setSessionExam(examId);
+    setScannerAggregate(null);
     setScannerSessions([]);
     setScannerSessionTotal(0);
     setSelectedSessionDetail(null);
@@ -303,6 +339,7 @@ function App() {
       const result = await request(`/api/v1/exams/${examId}/scan-sessions?limit=100`);
       setScannerSessions(result.items || []);
       setScannerSessionTotal(Number(result.count ?? result.items?.length ?? 0));
+      await loadScannerAggregate(examId);
     } catch (e) { setNotice(e.message); }
     finally { setSessionBusy(false); }
   }
@@ -706,6 +743,24 @@ function App() {
             </div>
             <p className="quality-caveat">النسب محسوبة من إجمالي محاولات استقبال الصفحات في الجلسات المحمّلة لهذا الامتحان فقط (حتى 100 جلسة حاليًا). قبول الصفحة يعني نجاح خطوة الاستقبال والتحقق الأولي، ولا يثبت جودة الصورة أو صحة قراءة الإجابات أو دقة التصحيح.</p>
           </section>
+          {scannerAggregate && <section className="omr-quality-panel">
+            <div className="panel-head"><div><h3>التقرير التجميعي للامتحان</h3><p>جميع جلسات هذا الامتحان، وليس أول 100 جلسة فقط.</p></div><div className="row-actions"><button className="text-button" disabled={sessionBusy} onClick={()=>loadScannerAggregate(sessionExam)}>تحديث التحليل</button><button className="text-button" disabled={sessionBusy} onClick={()=>exportScannerAggregate(sessionExam)}>تصدير CSV</button></div></div>
+            <div className="omr-quality-grid">
+              <div className="quality-metric"><small>إجمالي الجلسات</small><strong>{scannerAggregate.summary.sessions}</strong></div>
+              <div className="quality-metric"><small>إجمالي المحاولات</small><strong>{scannerAggregate.summary.attempts}</strong></div>
+              <div className="quality-metric"><small>مقبولة · {scannerAggregate.percentages_of_attempts.accepted}%</small><strong>{scannerAggregate.summary.accepted}</strong></div>
+              <div className="quality-metric"><small>مرفوضة · {scannerAggregate.percentages_of_attempts.rejected}%</small><strong>{scannerAggregate.summary.rejected}</strong></div>
+              <div className="quality-metric"><small>فاشلة · {scannerAggregate.percentages_of_attempts.failed}%</small><strong>{scannerAggregate.summary.failed}</strong></div>
+              <div className="quality-metric"><small>غير مصنفة · {scannerAggregate.percentages_of_attempts.unclassified}%</small><strong>{scannerAggregate.summary.unclassified}</strong></div>
+            </div>
+            <h4 className="subheading">حالة الجلسات</h4>
+            <DataTable headers={['الحالة','عدد الجلسات']} rows={Object.entries(scannerAggregate.session_status_counts).map(([status,count])=>[status==='active'?'نشطة':status==='completed'?'مكتملة':status,count])}/>
+            <h4 className="subheading">أسباب الرفض والفشل المسجلة</h4>
+            <DataTable headers={['نوع الحدث','السبب','عدد الأحداث']} rows={scannerAggregate.reason_distribution.map(item=>[item.type,item.reason_code,item.count])}/>
+            <h4 className="subheading">مقارنة الماسحات</h4>
+            <DataTable headers={['كود الماسح','الطراز','الجلسات','المحاولات','مقبولة','مرفوضة','فاشلة','أحداث مدققة']} rows={scannerAggregate.scanner_comparison.map(item=>[item.scanner_code,item.scanner_model,item.sessions,item.attempts,item.accepted,item.rejected,item.failed,item.audited_reject_fail_events])}/>
+            <p className="quality-caveat">{scannerAggregate.interpretation_note} وتُعرض تغطية أسباب الرفض والفشل منفصلة؛ غياب حدث مدقق لا يعني عدم وقوع مشكلة.</p>
+          </section>}
           <div className="scanner-session-tools">
             <label className="search-field"><Search size={17}/><input type="search" value={scannerSessionQuery} onChange={event=>setScannerSessionQuery(event.target.value)} placeholder="ابحث بكود الماسح أو الطراز أو المشغل أو الموقع..." aria-label="البحث في جلسات المسح"/></label>
             <label className="exam-status-filter"><span>حالة الجلسة</span><select value={scannerSessionStatus} onChange={event=>setScannerSessionStatus(event.target.value)} aria-label="تصفية جلسات المسح حسب الحالة"><option value="all">كل الحالات</option><option value="active">نشطة</option><option value="completed">مكتملة</option></select></label>
