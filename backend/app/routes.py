@@ -1422,7 +1422,7 @@ def export_exam_scanner_aggregate(
     writer = csv.writer(output)
     def write_row(values):
         writer.writerow([
-            ("'" + value) if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\\t", "\\r"))
+            ("'" + value) if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r"))
             else value for value in values
         ])
     write_row(["نوع التقرير", "التقرير التجميعي لجلسات المسح"])
@@ -1447,7 +1447,7 @@ def export_exam_scanner_aggregate(
         write_row([item["scanner_code"], item["scanner_model"], item["sessions"],
                    item["attempts"], item["accepted"], item["rejected"], item["failed"],
                    item["unclassified"], item["audited_reject_fail_events"], item["audit_coverage"]])
-    content = "\\ufeff" + output.getvalue()
+    content = "\ufeff" + output.getvalue()
     return Response(
         content=content,
         media_type="text/csv; charset=utf-8",
