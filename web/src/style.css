@@ -115,3 +115,33 @@
  .welcome-icon{width:58px;height:58px;padding:4px;border-radius:13px}
 }
 @media(max-width:420px){.topbar-heading .eyebrow{font-size:9px}.topbar-heading h1{font-size:15px}}
+
+
+/* Accessibility and consistent interaction states across the PSU interface. */
+:where(button,a,input,select,textarea,[tabindex]):focus-visible{
+  outline:3px solid #258cc4;
+  outline-offset:2px;
+}
+:where(button,a):focus:not(:focus-visible){outline:none}
+button:disabled,.primary:disabled{
+  opacity:.58;
+  cursor:not-allowed;
+}
+.table-wrap tbody tr:hover{background:#f4f9fc}
+th{border-bottom:2px solid #d8e8f1}
+.field input:focus-visible,.field select:focus-visible,.field textarea:focus-visible{
+  border-color:#258cc4;
+  box-shadow:0 0 0 3px #258cc422;
+}
+.nav-item:focus-visible{background:#1c4b6c;box-shadow:inset -3px 0 #f2d94e}
+.login-brand img,.brand-mark img,.topbar-heading>img,.welcome-icon img{
+  max-width:100%;
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    scroll-behavior:auto!important;
+    animation-duration:.01ms!important;
+    animation-iteration-count:1!important;
+    transition-duration:.01ms!important;
+  }
+}
