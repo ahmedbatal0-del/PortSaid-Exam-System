@@ -229,8 +229,14 @@ def cleanup_upload_paths(*paths: Path | None) -> None:
 
 
 
-def record_scan_batch_failure(scan_batch_id: UUID | None, *, failed: bool) -> None:
-    """Count a rejected or failed page only while its scanner session remains active."""
+def record_scan_batch_failure(
+    scan_batch_id: UUID | None,
+    *,
+    failed: bool,
+    actor_id: UUID,
+    reason_code: str,
+) -> None:
+    """Atomically count and audit a rejected or failed page for an active session."""
     if scan_batch_id is None:
         return
     try:
@@ -240,9 +246,29 @@ def record_scan_batch_failure(scan_batch_id: UUID | None, *, failed: bool) -> No
                    SET total_pages = total_pages + 1,
                        rejected_pages = rejected_pages + %s,
                        failed_pages = failed_pages + %s
-                   WHERE id = %s AND status = 'active'""",
+                   WHERE id = %s AND status = 'active'
+                   RETURNING exam_id, total_pages, rejected_pages, failed_pages""",
                 (0 if failed else 1, 1 if failed else 0, scan_batch_id),
             )
+            updated = cur.fetchone()
+            if updated:
+                cur.execute(
+                    """INSERT INTO audit_logs
+                           (actor_id, action, entity_type, entity_id, details)
+                       VALUES (%s, %s, 'scan_batch', %s, %s)""",
+                    (
+                        actor_id,
+                        "scanner_page.failed" if failed else "scanner_page.rejected",
+                        scan_batch_id,
+                        Jsonb({
+                            "exam_id": str(updated["exam_id"]),
+                            "reason_code": reason_code,
+                            "total_pages": updated["total_pages"],
+                            "rejected_pages": updated["rejected_pages"],
+                            "failed_pages": updated["failed_pages"],
+                        }),
+                    ),
+                )
     except Exception:
         logger.exception("Could not record failed page for scanner session %s", scan_batch_id)
 
@@ -1413,10 +1439,10 @@ async def receive_answer_sheet(
             )
         sheet_id_text, token, image_format = read_identity_qr(content)
     except HTTPException as exc:
-        record_scan_batch_failure(scan_batch_id, failed=exc.status_code >= 500)
+        record_scan_batch_failure(\n            scan_batch_id, failed=exc.status_code >= 500, actor_id=user["id"],\n            reason_code=f"http_{exc.status_code}",\n        )
         raise
     except Exception:
-        record_scan_batch_failure(scan_batch_id, failed=True)
+        record_scan_batch_failure(\n            scan_batch_id, failed=True, actor_id=user["id"], reason_code="processing_error"\n        )
         raise
     token_hash = hashlib.sha256(token.encode("ascii")).digest()
     image_digest = hashlib.sha256(content).hexdigest()
