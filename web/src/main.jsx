@@ -71,6 +71,7 @@ function App() {
   const [scannerModel, setScannerModel] = useState('');
   const [scannerSourceDevice, setScannerSourceDevice] = useState('');
   const [selectedSessionDetail, setSelectedSessionDetail] = useState(null);
+  const [sessionSheetQuery, setSessionSheetQuery] = useState('');
   const [sessionBusy, setSessionBusy] = useState(false);
   const [intakeScanBatchId, setIntakeScanBatchId] = useState('');
 
@@ -530,6 +531,13 @@ function App() {
       (scannerSessionStatus === 'all' || session.status === scannerSessionStatus);
   });
 
+  const filteredSessionSheets = (selectedSessionDetail?.sheets || []).filter(sheet => {
+    const query = sessionSheetQuery.trim().toLocaleLowerCase('ar');
+    const haystack = [sheet.answer_sheet_id, sheet.form_serial, sheet.status]
+      .filter(Boolean).join(' ').toLocaleLowerCase('ar');
+    return haystack.includes(query);
+  });
+
   const scannerSessionMetrics = scannerSessions.reduce((metrics, session) => {
     metrics.attempts += Number(session.total_pages || 0);
     metrics.accepted += Number(session.accepted_pages || 0);
@@ -693,15 +701,27 @@ function App() {
             <div className="row-actions"><button className="text-button" onClick={()=>inspectScannerSession(session.id)}>التفاصيل</button>{session.status==='active' && <button className="primary small-button" disabled={sessionBusy} onClick={()=>completeScannerSession(session.id)}>إنهاء</button>}</div>
           ])}/>
           {selectedSessionDetail && <section className="omr-quality-panel">
-            <div className="panel-head"><div><h3>تفاصيل الجلسة</h3><p dir="ltr">{selectedSessionDetail.session.id}</p></div><button className="text-button" onClick={()=>setSelectedSessionDetail(null)}>إغلاق</button></div>
+            <div className="panel-head"><div><h3>تفاصيل الجلسة</h3><p dir="ltr">{selectedSessionDetail.session.id}</p></div><button className="text-button" onClick={()=>{setSelectedSessionDetail(null);setSessionSheetQuery('');}}>إغلاق</button></div>
             <div className="omr-quality-grid">
+              <div className="quality-metric"><small>كود الماسح</small><strong>{selectedSessionDetail.session.scanner_code || '—'}</strong></div>
+              <div className="quality-metric"><small>طراز الماسح</small><strong>{selectedSessionDetail.session.scanner_model || '—'}</strong></div>
+              <div className="quality-metric"><small>المشغل</small><strong>{selectedSessionDetail.session.operator_name || '—'}</strong></div>
+              <div className="quality-metric"><small>مصدر الجهاز / الموقع</small><strong>{selectedSessionDetail.session.source_device || '—'}</strong></div>
+              <div className="quality-metric"><small>حالة الجلسة</small><strong>{selectedSessionDetail.session.status || '—'}</strong></div>
+              <div className="quality-metric"><small>بدء الجلسة</small><strong>{selectedSessionDetail.session.started_at ? new Date(selectedSessionDetail.session.started_at).toLocaleString('ar-EG') : '—'}</strong></div>
+              <div className="quality-metric"><small>انتهاء الجلسة</small><strong>{selectedSessionDetail.session.completed_at ? new Date(selectedSessionDetail.session.completed_at).toLocaleString('ar-EG') : '—'}</strong></div>
               <div className="quality-metric"><small>إجمالي الصفحات</small><strong>{selectedSessionDetail.session.total_pages}</strong></div>
               <div className="quality-metric"><small>مقبولة</small><strong>{selectedSessionDetail.session.accepted_pages}</strong></div>
               <div className="quality-metric"><small>مرفوضة</small><strong>{selectedSessionDetail.session.rejected_pages}</strong></div>
               <div className="quality-metric"><small>فاشلة</small><strong>{selectedSessionDetail.session.failed_pages}</strong></div>
+              <div className="quality-metric"><small>عدد الأوراق المرتبطة</small><strong>{selectedSessionDetail.sheet_count}</strong></div>
             </div>
-            <h3 className="subheading">الأوراق المرتبطة بالجلسة ({selectedSessionDetail.sheet_count})</h3>
-            <DataTable headers={['معرّف الورقة','الرقم التسلسلي','الحالة','وقت الاستلام']} rows={selectedSessionDetail.sheets.map(sheet=>[sheet.answer_sheet_id,sheet.form_serial,sheet.status,sheet.received_at?new Date(sheet.received_at).toLocaleString('ar-EG'):'—'])}/>
+            <div className="scanner-session-tools">
+              <label className="search-field"><Search size={17}/><input type="search" value={sessionSheetQuery} onChange={event=>setSessionSheetQuery(event.target.value)} placeholder="ابحث بمعرّف الورقة أو الرقم التسلسلي أو الحالة..." aria-label="البحث في أوراق جلسة المسح"/></label>
+              <span className="directory-count">عرض {filteredSessionSheets.length} من {selectedSessionDetail.sheet_count} ورقة</span>
+            </div>
+            <DataTable headers={['معرّف الورقة','الرقم التسلسلي','الحالة','وقت الاستلام']} rows={filteredSessionSheets.map(sheet=>[sheet.answer_sheet_id,sheet.form_serial,sheet.status,sheet.received_at?new Date(sheet.received_at).toLocaleString('ar-EG'):'—'])}/>
+            <p className="quality-caveat">هذه القائمة توضح الأوراق المسجلة في الجلسة فقط؛ حالة الورقة لا تمثل قياسًا لدقة قراءة OMR أو صحة الإجابات.</p>
           </section>}
           <div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه تشغيلي</b><p>كود الماسح والطراز يُدخلان بواسطة المشغل حاليًا ولا يتم التحقق منهما تلقائيًا من تعريف Windows. العدادات تصف محاولات استقبال الصفحات وليست اعتمادًا لجودة الماسح.</p></div></div>
         </section>}
