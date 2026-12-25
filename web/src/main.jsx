@@ -540,6 +540,31 @@ function App() {
     finally { setResultsBusy(false); }
   }
 
+  async function exportPublishedGradedSheet(resultId) {
+    setResultsBusy(true);
+    try {
+      const response = await fetch(API + '/api/v1/exam-results/' + resultId + '/graded-sheet.pdf', {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        const detail = body.detail;
+        throw new Error(typeof detail === 'string' ? detail : (detail?.message || 'تعذر تجهيز نسخة ورقة الإجابة بالدرجة'));
+      }
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'graded-answer-sheet-' + resultId + '.pdf';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      setNotice('تم تجهيز النسخة الضوئية متضمنة الدرجة المنشورة.');
+    } catch (e) { setNotice(e.message); }
+    finally { setResultsBusy(false); }
+  }
+
   async function exportPublishedResultsCsv() {
     if (!resultsExam) return;
     setResultsBusy(true);
@@ -692,6 +717,7 @@ function App() {
             <div className="row-actions results-actions">
               {selectedResult.workflow_status==='draft' && <button className="primary" disabled={resultsBusy} onClick={()=>transitionExamResult('review')}>تسجيل المراجعة المستقلة</button>}
               {selectedResult.workflow_status==='reviewed' && <button className="primary" disabled={resultsBusy} onClick={()=>transitionExamResult('approve')}>اعتماد النتيجة</button>}
+              {selectedResult.workflow_status==='published' && <button className="primary" disabled={resultsBusy} onClick={()=>exportPublishedGradedSheet(selectedResult.result_id)}>تنزيل الورقة الضوئية بالدرجة PDF</button>}
             </div>
             <p className="quality-caveat">لا يتم النشر من شاشة التفاصيل. النشر إجراء مستقل على مستوى الامتحان، ويتطلب اعتماد جميع نتائج الطلاب المسجلين.</p>
           </section>}
