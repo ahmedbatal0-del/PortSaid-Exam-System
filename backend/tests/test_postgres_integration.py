@@ -1408,6 +1408,16 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
         assert events_by_action["answer_sheet.received"]["actor_name"] == "Scanner Session Test Admin"
         assert details.json()["events_truncated"] is False
 
+        report = client.get(
+            f"/api/v1/scan-sessions/{session_id}/report.csv", headers=headers
+        )
+        assert report.status_code == 200, report.text
+        assert "text/csv" in report.headers["content-type"]
+        assert "إجمالي محاولات الصفحات".encode("utf-8") in report.content
+        assert b"scanner_session.started" in report.content
+        assert b"scanner_page.rejected" in report.content
+        assert b"http_409" in report.content
+
         completed = client.post(
             f"/api/v1/scan-sessions/{session_id}/complete", headers=headers
         )
