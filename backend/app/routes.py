@@ -1358,8 +1358,29 @@ def get_scanner_session(
             (session_id,),
         )
         sheets = cur.fetchall()
+        cur.execute(
+            """SELECT a.id, a.action, a.created_at,
+                      a.details->>'reason_code' AS reason_code,
+                      u.full_name AS actor_name
+               FROM audit_logs a
+               LEFT JOIN users u ON u.id = a.actor_id
+               WHERE (a.entity_type = 'scan_batch' AND a.entity_id = %s)
+                  OR (a.entity_type = 'answer_sheet'
+                      AND a.details->>'scan_batch_id' = %s)
+               ORDER BY a.created_at DESC, a.id DESC
+               LIMIT 200""",
+            (session_id, str(session_id)),
+        )
+        events = cur.fetchall()
     session.pop("faculty_id", None)
-    return {"session": session, "sheets": sheets, "sheet_count": len(sheets)}
+    return {
+        "session": session,
+        "sheets": sheets,
+        "sheet_count": len(sheets),
+        "events": events,
+        "events_limit": 200,
+        "events_truncated": len(events) == 200,
+    }
 
 
 @router.post("/scan-sessions/{session_id}/complete")
