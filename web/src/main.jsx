@@ -709,11 +709,11 @@ function App() {
             {identityTicket && <div className="identity-ticket"><img alt="رمز هوية ورقة الإجابة" src={`data:image/png;base64,${identityTicket.qrCodePngBase64}`}/><div><b>معرّف الورقة</b><small dir="ltr">{identityTicket.answerSheetId}</small><a className="text-button" download={`answer-sheet-${identityTicket.answerSheetId}.png`} href={`data:image/png;base64,${identityTicket.qrCodePngBase64}`}>تنزيل رمز QR</a></div></div>}
           </section>
           <section className="panel">
-            <div className="panel-head"><div><h3>استقبال صورة الورقة</h3><p>ارفع صفحة ممسوحة تحتوي رمز QR الصادر للامتحان</p></div></div>
+            <div className="panel-head"><div><h3>استقبال صورة الورقة</h3><p>التقاط مباشر بالكاميرا الخلفية لهواتف Android وiPhone، أو اختيار صورة من الجهاز</p></div></div>
             <form className="form-grid" onSubmit={receiveAnswerSheet}>
               <Field label="الامتحان"><select required value={intakeExam} onChange={event=>{setIntakeExam(event.target.value);setIntakeResult(null);setIntakeScanBatchId('');loadScannerSessions(event.target.value);}}><option value="">اختر الامتحان</option>{exams.filter(exam=>['open','closed'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field>
               <Field label="جلسة المسح (اختياري)"><select value={intakeScanBatchId} onChange={event=>setIntakeScanBatchId(event.target.value)} disabled={!intakeExam}><option value="">استقبال دون ربط بجلسة</option>{scannerSessions.filter(session=>session.status==='active').map(session=><option key={session.id} value={session.id}>{session.scanner_code} · {session.scanner_model}</option>)}</select></Field>
-              <Field label="صورة الورقة (JPEG أو PNG)"><input required type="file" accept="image/jpeg,image/png" onChange={event=>setScanFile(event.target.files?.[0] || null)}/></Field>
+              <Field label="تصوير الورقة أو اختيار صورة (JPEG أو PNG)"><input required type="file" accept="image/jpeg,image/png" capture="environment" onChange={event=>setScanFile(event.target.files?.[0] || null)}/></Field>
               <button className="primary" disabled={!intakeExam || !scanFile}>رفع والتحقق</button>
             </form>
             {intakeResult && <div className="security-note"><ShieldCheck size={20}/><div><b>تم التحقق من التذكرة</b><p dir="ltr">{intakeResult.answer_sheet_id}</p></div></div>}
@@ -769,8 +769,8 @@ function App() {
           </div>
           <form className="form-grid" onSubmit={createScannerSession}>
             <Field label="كود الماسح"><input required minLength="2" maxLength="60" value={scannerCode} onChange={event=>setScannerCode(event.target.value)} placeholder="SCN-01"/></Field>
-            <Field label="طراز الماسح"><input required minLength="2" maxLength="160" value={scannerModel} onChange={event=>setScannerModel(event.target.value)} placeholder="اسم الشركة والطراز"/></Field>
-            <Field label="مصدر الجهاز أو موقعه (اختياري)"><input maxLength="150" value={scannerSourceDevice} onChange={event=>setScannerSourceDevice(event.target.value)} placeholder="مثال: معمل الكنترول 1"/></Field>
+            <Field label="طراز الماسح أو الهاتف"><input required minLength="2" maxLength="160" value={scannerModel} onChange={event=>setScannerModel(event.target.value)} placeholder="مثال: Toshiba e-STUDIO 3008A أو iPhone camera"/></Field>
+            <Field label="مصدر الجهاز أو موقعه (اختياري)"><input maxLength="150" value={scannerSourceDevice} onChange={event=>setScannerSourceDevice(event.target.value)} placeholder="مثال: iPhone / Android · لجنة 1"/></Field>
             <button className="primary" disabled={!sessionExam || sessionBusy}>بدء جلسة المسح</button>
           </form>
           {sessionBusy && <div className="notice">جارٍ تنفيذ الطلب...</div>}
