@@ -183,3 +183,36 @@ th{border-bottom:2px solid #d8e8f1}
 }
 .search-field input:focus-visible{outline:0;box-shadow:none}
 .directory-count{color:#60798b;font-size:12px;font-weight:700}
+
+
+/* Exam directory search and status filters */
+.exam-directory-tools{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap;
+  margin:18px 0 12px;
+}
+.exam-directory-tools .search-field{flex:1 1 280px;width:auto}
+.exam-status-filter{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  color:#60798b;
+  font-size:12px;
+  font-weight:700;
+}
+.exam-status-filter select{
+  min-height:42px;
+  min-width:145px;
+  padding:0 10px;
+  border:1px solid #d8e8f1;
+  border-radius:10px;
+  background:#fff;
+  color:#17344b;
+  font:inherit;
+}
+.exam-status-filter select:focus-visible{
+  outline:3px solid #258cc4;
+  outline-offset:2px;
+}
