@@ -530,6 +530,22 @@ function App() {
       (scannerSessionStatus === 'all' || session.status === scannerSessionStatus);
   });
 
+  const scannerSessionMetrics = scannerSessions.reduce((metrics, session) => {
+    metrics.attempts += Number(session.total_pages || 0);
+    metrics.accepted += Number(session.accepted_pages || 0);
+    metrics.rejected += Number(session.rejected_pages || 0);
+    metrics.failed += Number(session.failed_pages || 0);
+    if (session.status === 'active') metrics.active += 1;
+    if (session.status === 'completed') metrics.completed += 1;
+    if (Number(session.rejected_pages || 0) > 0 || Number(session.failed_pages || 0) > 0) metrics.needsReview += 1;
+    return metrics;
+  }, { attempts: 0, accepted: 0, rejected: 0, failed: 0, active: 0, completed: 0, needsReview: 0 });
+  const scannerUnclassified = Math.max(0, scannerSessionMetrics.attempts -
+    scannerSessionMetrics.accepted - scannerSessionMetrics.rejected - scannerSessionMetrics.failed);
+  const scannerPercent = value => scannerSessionMetrics.attempts
+    ? `${(value / scannerSessionMetrics.attempts * 100).toFixed(1)}%`
+    : '—';
+
   if (!token) return <div className="login-screen"><form className="login-card" onSubmit={login}><div className="login-brand"><img src="https://beta.psu.edu.eg/wp-content/uploads/2025/08/psu-logo.png" alt="شعار جامعة بورسعيد" /><div><span>جامعة بورسعيد</span><small>بوابة التصحيح الإلكتروني</small></div></div><h1>نظام التصحيح الإلكتروني</h1><p>منظومة جامعية لإدارة الامتحانات والتصحيح</p>{loginError && <div className="notice">{loginError}</div>}<label className="field">اسم المستخدم<input required value={loginUser} onChange={e=>setLoginUser(e.target.value)}/></label><label className="field">كلمة المرور<input required type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)}/></label><button className="primary">تسجيل الدخول</button></form></div>;
 
   return <div className="app-shell">
@@ -643,6 +659,20 @@ function App() {
             <div className="field"><span>إجمالي الجلسات المسجلة</span><strong>{scannerSessionTotal}</strong></div>
             <div className="field"><span>جلسات نشطة (ضمن المحمّل)</span><strong>{scannerSessions.filter(session=>session.status==='active').length}</strong></div>
           </div>
+          <section className="omr-quality-panel scanner-operations-panel">
+            <div className="panel-head"><div><h3>مؤشرات تشغيل المسح</h3><p>تجميع وصفي للجلسات الظاهرة حاليًا، وليس قياسًا لدقة قراءة OMR.</p></div><span className="tag">بيانات تشغيلية</span></div>
+            <div className="omr-quality-grid">
+              <div className="quality-metric"><small>محاولات استقبال الصفحات</small><strong>{scannerSessionMetrics.attempts}</strong></div>
+              <div className="quality-metric"><small>مقبولة · {scannerPercent(scannerSessionMetrics.accepted)}</small><strong>{scannerSessionMetrics.accepted}</strong></div>
+              <div className="quality-metric"><small>مرفوضة · {scannerPercent(scannerSessionMetrics.rejected)}</small><strong>{scannerSessionMetrics.rejected}</strong></div>
+              <div className="quality-metric"><small>فاشلة · {scannerPercent(scannerSessionMetrics.failed)}</small><strong>{scannerSessionMetrics.failed}</strong></div>
+              <div className="quality-metric"><small>جلسات نشطة ضمن المحمّل</small><strong>{scannerSessionMetrics.active}</strong></div>
+              <div className="quality-metric"><small>جلسات مكتملة ضمن المحمّل</small><strong>{scannerSessionMetrics.completed}</strong></div>
+              <div className="quality-metric"><small>جلسات بها رفض أو فشل</small><strong>{scannerSessionMetrics.needsReview}</strong></div>
+              <div className="quality-metric"><small>محاولات غير مصنفة حسابيًا</small><strong>{scannerUnclassified}</strong></div>
+            </div>
+            <p className="quality-caveat">النسب محسوبة من إجمالي محاولات استقبال الصفحات في الجلسات المحمّلة لهذا الامتحان فقط (حتى 100 جلسة حاليًا). قبول الصفحة يعني نجاح خطوة الاستقبال والتحقق الأولي، ولا يثبت جودة الصورة أو صحة قراءة الإجابات أو دقة التصحيح.</p>
+          </section>
           <div className="scanner-session-tools">
             <label className="search-field"><Search size={17}/><input type="search" value={scannerSessionQuery} onChange={event=>setScannerSessionQuery(event.target.value)} placeholder="ابحث بكود الماسح أو الطراز أو المشغل أو الموقع..." aria-label="البحث في جلسات المسح"/></label>
             <label className="exam-status-filter"><span>حالة الجلسة</span><select value={scannerSessionStatus} onChange={event=>setScannerSessionStatus(event.target.value)} aria-label="تصفية جلسات المسح حسب الحالة"><option value="all">كل الحالات</option><option value="active">نشطة</option><option value="completed">مكتملة</option></select></label>
