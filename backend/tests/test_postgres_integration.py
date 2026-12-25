@@ -1418,6 +1418,33 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
         assert b"scanner_page.rejected" in report.content
         assert b"http_409" in report.content
 
+        aggregate = client.get(
+            f"/api/v1/exams/{exam_id}/scan-sessions/aggregate", headers=headers
+        )
+        assert aggregate.status_code == 200, aggregate.text
+        aggregate_data = aggregate.json()
+        assert aggregate_data["summary"] == {
+            "sessions": 1, "attempts": 2, "accepted": 1,
+            "rejected": 1, "failed": 0, "unclassified": 0,
+        }
+        assert aggregate_data["percentages_of_attempts"]["accepted"] == 50.0
+        assert aggregate_data["percentages_of_attempts"]["rejected"] == 50.0
+        assert aggregate_data["session_status_counts"] == {"active": 1}
+        assert aggregate_data["reason_distribution"] == [
+            {"type": "رفض", "reason_code": "http_409", "count": 1}
+        ]
+        assert aggregate_data["scanner_comparison"][0]["scanner_code"] == "SCN-TEST-01"
+        assert aggregate_data["scanner_comparison"][0]["attempts"] == 2
+        assert aggregate_data["scanner_comparison"][0]["audited_reject_fail_events"] == 1
+
+        aggregate_csv = client.get(
+            f"/api/v1/exams/{exam_id}/scan-sessions/aggregate.csv", headers=headers
+        )
+        assert aggregate_csv.status_code == 200, aggregate_csv.text
+        assert aggregate_csv.content.startswith(bytes([239, 187, 191]))
+        assert "التقرير التجميعي".encode("utf-8") in aggregate_csv.content
+        assert b"SCN-TEST-01" in aggregate_csv.content
+
         completed = client.post(
             f"/api/v1/scan-sessions/{session_id}/complete", headers=headers
         )
@@ -2012,6 +2039,10 @@ def test_scanner_session_endpoints_reject_cross_faculty_access(test_database_url
             f"/api/v1/exams/{exam_id}/scan-sessions",
             headers=faculty_headers,
         )
+        aggregate_other_faculty = client.get(
+            f"/api/v1/exams/{exam_id}/scan-sessions/aggregate",
+            headers=faculty_headers,
+        )
         inspect_other_faculty = client.get(
             f"/api/v1/scan-sessions/{session_id}",
             headers=faculty_headers,
@@ -2023,6 +2054,7 @@ def test_scanner_session_endpoints_reject_cross_faculty_access(test_database_url
 
     assert create_for_other_faculty.status_code == 403
     assert list_other_faculty.status_code == 403
+    assert aggregate_other_faculty.status_code == 403
     assert inspect_other_faculty.status_code == 403
     assert complete_other_faculty.status_code == 403
 
