@@ -2,6 +2,8 @@
 
 import csv
 import io
+import hashlib
+from pathlib import Path
 from decimal import Decimal
 from uuid import UUID
 
@@ -9,11 +11,16 @@ import psycopg
 from psycopg.rows import dict_row
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from PIL import Image
+from reportlab.lib import colors
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
 from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
 
 from .auth import enforce_faculty_scope, get_current_user, require_roles
 from .config import settings
+from .pdf_templates import _ensure_arabic_font, arabic_visual_text, ARABIC_FONT_NAME
 
 router = APIRouter(
     prefix="/api/v1",
@@ -352,6 +359,122 @@ def get_exam_result(
             for row in answers
         ],
     }
+
+
+@router.get("/exam-results/{result_id}/graded-sheet.pdf")
+def export_published_graded_answer_sheet(
+    result_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    """Render the immutable source scan with a separate score banner; published results only."""
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """SELECT r.id, r.score, r.max_score, r.workflow_status, r.published_at,
+                          r.answer_sheet_id, s.student_code, s.full_name,
+                          e.faculty_id, e.exam_title, e.course_name,
+                          sheet.image_storage_key, sheet.image_sha256
+                   FROM exam_results r
+                   JOIN students s ON s.id=r.student_id
+                   JOIN exams e ON e.id=r.exam_id
+                   JOIN answer_sheets sheet ON sheet.id=r.answer_sheet_id
+                   WHERE r.id=%s""",
+                (result_id,),
+            )
+            result = cur.fetchone()
+            if not result:
+                raise HTTPException(status_code=404, detail="Result not found")
+            enforce_faculty_scope(user, result["faculty_id"])
+            if result["workflow_status"] != "published" or result["published_at"] is None:
+                raise HTTPException(status_code=409, detail="The graded sheet is available only after result publication")
+            if not result["image_storage_key"] or not result["image_sha256"]:
+                raise HTTPException(status_code=404, detail="Original scanned answer sheet is unavailable")
+            storage_root = Path(settings.answer_sheet_storage_dir).resolve()
+            image_path = (storage_root / result["image_storage_key"]).resolve()
+            if storage_root not in image_path.parents or not image_path.is_file():
+                raise HTTPException(status_code=404, detail="Original scanned answer sheet is unavailable")
+            image_bytes = image_path.read_bytes()
+            digest = hashlib.sha256(image_bytes).hexdigest()
+            if not hmac.compare_digest(digest, result["image_sha256"].strip()):
+                raise HTTPException(status_code=409, detail="Original scanned answer sheet integrity check failed")
+            score = Decimal(result["score"])
+            maximum = Decimal(result["max_score"])
+            published_at = result["published_at"]
+            student_code = str(result["student_code"])
+            student_name = str(result["full_name"])
+            exam_title = str(result["exam_title"])
+            course_name = str(result["course_name"])
+
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, 'exam_result.graded_sheet.exported', 'exam_result', %s, %s)""",
+                (user["id"], result_id, Jsonb({
+                    "answer_sheet_id": str(result["answer_sheet_id"]),
+                    "workflow_status": "published",
+                    "source_image_sha256": digest,
+                    "format": "pdf",
+                })),
+            )
+
+        with Image.open(io.BytesIO(image_bytes)) as source:
+            if source.format not in {"JPEG", "PNG"}:
+                raise HTTPException(status_code=415, detail="Only JPEG and PNG source scans can be exported")
+            source.load()
+            if source.width < 100 or source.height < 100 or source.width * source.height > 50_000_000:
+                raise HTTPException(status_code=422, detail="Source scan dimensions are outside supported limits")
+            page_image = source.convert("RGB")
+
+        page_width = 595.276  # A4 width in points
+        image_height = page_width * page_image.height / page_image.width
+        banner_height = 66.0
+        page_height = image_height + banner_height
+        output = io.BytesIO()
+        pdf = canvas.Canvas(output, pagesize=(page_width, page_height), pageCompression=1)
+        pdf.setTitle("Published graded answer sheet " + str(result_id))
+        pdf.setAuthor("Port Said University Exam System")
+        pdf.setSubject("Published result overlay; original scan retained unchanged")
+        pdf.drawImage(ImageReader(page_image), 0, 0, width=page_width, height=image_height, preserveAspectRatio=True, mask="auto")
+        pdf.setFillColor(colors.white)
+        pdf.rect(0, image_height, page_width, banner_height, fill=1, stroke=0)
+        pdf.setStrokeColor(colors.HexColor("#12324d"))
+        pdf.setLineWidth(1)
+        pdf.line(18, image_height + 8, page_width - 18, image_height + 8)
+        pdf.setFillColor(colors.HexColor("#12324d"))
+        pdf.setFont("Helvetica-Bold", 9)
+        pdf.drawString(20, image_height + 48, "PORT SAID UNIVERSITY - PUBLISHED EXAM RESULT")
+        pdf.setFont("Helvetica", 8)
+        pdf.drawString(20, image_height + 34, "Student: " + student_name[:90] + " | Code: " + student_code[:40])
+        pdf.drawString(20, image_height + 21, "Exam: " + exam_title[:85] + " | Course: " + course_name[:65])
+        _ensure_arabic_font()
+        pdf.setFont(ARABIC_FONT_NAME, 13)
+        pdf.setFillColor(colors.HexColor("#b42318"))
+        pdf.drawRightString(
+            page_width - 20,
+            image_height + 48,
+            arabic_visual_text("الدرجة النهائية: " + format(score, ".2f") + " من " + format(maximum, ".2f")),
+        )
+        pdf.setFont("Helvetica", 7)
+        pdf.setFillColor(colors.HexColor("#475569"))
+        pdf.drawRightString(page_width - 20, image_height + 21, "Published: " + published_at.strftime("%Y-%m-%d %H:%M"))
+        pdf.showPage()
+        pdf.save()
+        content = output.getvalue()
+        filename = "graded-answer-sheet-" + str(result_id) + ".pdf"
+        return StreamingResponse(
+            iter([content]),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="' + filename + '"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+    except HTTPException:
+        raise
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Could not render the published graded answer sheet") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not export the published graded answer sheet") from exc
 
 
 @router.post("/exam-results/{result_id}/review")
