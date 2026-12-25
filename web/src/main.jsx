@@ -346,6 +346,31 @@ function App() {
     finally { setSessionBusy(false); }
   }
 
+  async function exportScannerSessionReport(sessionId) {
+    setSessionBusy(true);
+    try {
+      const response = await fetch(API + `/api/v1/scan-sessions/${sessionId}/report.csv`, {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        const detail = body.detail;
+        throw new Error(typeof detail === 'string' ? detail : (detail?.message || 'تعذر تصدير تقرير جلسة المسح'));
+      }
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'scanner-session-' + sessionId + '.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      setNotice('تم تجهيز تقرير جلسة المسح بصيغة CSV.');
+    } catch (e) { setNotice(e.message); }
+    finally { setSessionBusy(false); }
+  }
+
   async function importScannerComparison(event) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -701,7 +726,7 @@ function App() {
             <div className="row-actions"><button className="text-button" onClick={()=>inspectScannerSession(session.id)}>التفاصيل</button>{session.status==='active' && <button className="primary small-button" disabled={sessionBusy} onClick={()=>completeScannerSession(session.id)}>إنهاء</button>}</div>
           ])}/>
           {selectedSessionDetail && <section className="omr-quality-panel">
-            <div className="panel-head"><div><h3>تفاصيل الجلسة</h3><p dir="ltr">{selectedSessionDetail.session.id}</p></div><button className="text-button" onClick={()=>{setSelectedSessionDetail(null);setSessionSheetQuery('');}}>إغلاق</button></div>
+            <div className="panel-head"><div><h3>تفاصيل الجلسة</h3><p dir="ltr">{selectedSessionDetail.session.id}</p></div><div className="row-actions"><button className="text-button" disabled={sessionBusy} onClick={()=>exportScannerSessionReport(selectedSessionDetail.session.id)}>تصدير التقرير CSV</button><button className="text-button" onClick={()=>{setSelectedSessionDetail(null);setSessionSheetQuery('');}}>إغلاق</button></div></div>
             <div className="omr-quality-grid">
               <div className="quality-metric"><small>كود الماسح</small><strong>{selectedSessionDetail.session.scanner_code || '—'}</strong></div>
               <div className="quality-metric"><small>طراز الماسح</small><strong>{selectedSessionDetail.session.scanner_model || '—'}</strong></div>
