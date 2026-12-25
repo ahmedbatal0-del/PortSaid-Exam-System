@@ -518,11 +518,11 @@ function App() {
   const pendingReviewQueue = reviewQueue.filter(item => !item.reviewed_at);
   const reviewedHistory = reviewQueue.filter(item => item.reviewed_at);
 
-  if (!token) return <div className="login-screen"><form className="login-card" onSubmit={login}><div className="login-logo"><BookOpenCheck size={30}/></div><h1>نظام التصحيح الإلكتروني</h1><p>جامعة بورسعيد</p>{loginError && <div className="notice">{loginError}</div>}<label className="field">اسم المستخدم<input required value={loginUser} onChange={e=>setLoginUser(e.target.value)}/></label><label className="field">كلمة المرور<input required type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)}/></label><button className="primary">تسجيل الدخول</button></form></div>;
+  if (!token) return <div className="login-screen"><form className="login-card" onSubmit={login}><div className="login-brand"><img src="https://beta.psu.edu.eg/wp-content/uploads/2025/08/psu-logo.png" alt="شعار جامعة بورسعيد" /><div><span>جامعة بورسعيد</span><small>بوابة التصحيح الإلكتروني</small></div></div><h1>نظام التصحيح الإلكتروني</h1><p>منظومة جامعية لإدارة الامتحانات والتصحيح</p>{loginError && <div className="notice">{loginError}</div>}<label className="field">اسم المستخدم<input required value={loginUser} onChange={e=>setLoginUser(e.target.value)}/></label><label className="field">كلمة المرور<input required type="password" value={loginPass} onChange={e=>setLoginPass(e.target.value)}/></label><button className="primary">تسجيل الدخول</button></form></div>;
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <div className="brand"><div className="brand-mark"><BookOpenCheck size={25}/></div><div><b>نظام التصحيح الذكي</b><small>جامعة بورسعيد</small></div></div>
+      <div className="brand"><div className="brand-mark"><img src="https://beta.psu.edu.eg/wp-content/uploads/2025/08/psu-logo.png" alt="شعار جامعة بورسعيد" /></div><div><b>نظام التصحيح الذكي</b><small>جامعة بورسعيد</small></div></div>
       <div className="nav-label">القائمة الرئيسية</div>
       <nav>{menu.map(([id, label, Icon]) => <button key={id} className={active === id ? 'nav-item selected' : 'nav-item'} onClick={() => setActive(id)}><Icon size={18}/><span>{label}</span></button>)}</nav>
       <div className="sidebar-foot"><ShieldCheck size={17}/><span>بيئة تطوير أولية</span></div>
