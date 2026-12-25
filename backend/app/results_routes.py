@@ -414,38 +414,48 @@ def export_published_graded_answer_sheet(
                 raise HTTPException(status_code=422, detail="Source scan dimensions are outside supported limits")
             page_image = source.convert("RGB")
 
-        page_width = 595.276  # A4 width in points
-        image_height = page_width * page_image.height / page_image.width
-        banner_height = 66.0
-        page_height = image_height + banner_height
+        page_width, page_height = (
+            (841.89, 595.276) if page_image.width > page_image.height
+            else (595.276, 841.89)
+        )
+        banner_height = 82.0
+        image_area_height = page_height - banner_height
+        scale = min(page_width / page_image.width, image_area_height / page_image.height)
+        image_width = page_image.width * scale
+        image_height = page_image.height * scale
+        image_x = (page_width - image_width) / 2
+        image_y = 0
         output = io.BytesIO()
         pdf = canvas.Canvas(output, pagesize=(page_width, page_height), pageCompression=1)
         pdf.setTitle("Published graded answer sheet " + str(result_id))
         pdf.setAuthor("Port Said University Exam System")
         pdf.setSubject("Published result overlay; original scan retained unchanged")
-        pdf.drawImage(ImageReader(page_image), 0, 0, width=page_width, height=image_height, preserveAspectRatio=True, mask="auto")
+        pdf.drawImage(
+            ImageReader(page_image), image_x, image_y,
+            width=image_width, height=image_height, preserveAspectRatio=True, mask="auto",
+        )
         pdf.setFillColor(colors.white)
-        pdf.rect(0, image_height, page_width, banner_height, fill=1, stroke=0)
+        pdf.rect(0, image_area_height, page_width, banner_height, fill=1, stroke=0)
         pdf.setStrokeColor(colors.HexColor("#12324d"))
         pdf.setLineWidth(1)
-        pdf.line(18, image_height + 8, page_width - 18, image_height + 8)
+        pdf.line(18, image_area_height + 8, page_width - 18, image_area_height + 8)
         pdf.setFillColor(colors.HexColor("#12324d"))
         pdf.setFont("Helvetica-Bold", 9)
-        pdf.drawString(20, image_height + 48, "PORT SAID UNIVERSITY - PUBLISHED EXAM RESULT")
+        pdf.drawString(20, image_area_height + 64, "PORT SAID UNIVERSITY - PUBLISHED EXAM RESULT")
         pdf.setFont("Helvetica", 8)
-        pdf.drawString(20, image_height + 34, "Student: " + student_name[:90] + " | Code: " + student_code[:40])
-        pdf.drawString(20, image_height + 21, "Exam: " + exam_title[:85] + " | Course: " + course_name[:65])
+        pdf.drawString(20, image_area_height + 48, "Student: " + student_name[:90] + " | Code: " + student_code[:40])
+        pdf.drawString(20, image_area_height + 33, "Exam: " + exam_title[:85] + " | Course: " + course_name[:65])
         _ensure_arabic_font()
         pdf.setFont(ARABIC_FONT_NAME, 13)
         pdf.setFillColor(colors.HexColor("#b42318"))
         pdf.drawRightString(
             page_width - 20,
-            image_height + 48,
+            image_area_height + 64,
             arabic_visual_text("الدرجة النهائية: " + format(score, ".2f") + " من " + format(maximum, ".2f")),
         )
         pdf.setFont("Helvetica", 7)
         pdf.setFillColor(colors.HexColor("#475569"))
-        pdf.drawRightString(page_width - 20, image_height + 21, "Published: " + published_at.strftime("%Y-%m-%d %H:%M"))
+        pdf.drawRightString(page_width - 20, image_area_height + 18, "Published: " + published_at.strftime("%Y-%m-%d %H:%M"))
         pdf.showPage()
         pdf.save()
         content = output.getvalue()
