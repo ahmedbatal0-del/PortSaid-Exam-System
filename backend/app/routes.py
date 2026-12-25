@@ -1383,6 +1383,77 @@ def get_scanner_session(
     }
 
 
+@router.get("/scan-sessions/{session_id}/report.csv")
+def export_scanner_session_report(
+    session_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT b.*, e.faculty_id, u.full_name AS operator_name
+               FROM scan_batches b
+               JOIN exams e ON e.id = b.exam_id
+               LEFT JOIN users u ON u.id = b.operator_id
+               WHERE b.id = %s""",
+            (session_id,),
+        )
+        session = cur.fetchone()
+        if not session:
+            raise HTTPException(status_code=404, detail="Scanner session not found")
+        enforce_faculty_scope(user, session["faculty_id"])
+        cur.execute(
+            """SELECT a.action, a.created_at,
+                      a.details->>'reason_code' AS reason_code,
+                      a.details->>'total_pages' AS total_pages,
+                      a.details->>'rejected_pages' AS rejected_pages,
+                      a.details->>'failed_pages' AS failed_pages,
+                      u.full_name AS actor_name
+               FROM audit_logs a
+               LEFT JOIN users u ON u.id = a.actor_id
+               WHERE (a.entity_type = 'scan_batch' AND a.entity_id = %s)
+                  OR (a.entity_type = 'answer_sheet'
+                      AND a.details->>'scan_batch_id' = %s)
+               ORDER BY a.created_at, a.id""",
+            (session_id, str(session_id)),
+        )
+        events = cur.fetchall()
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["نوع التقرير", "تقرير جلسة مسح"])
+    writer.writerow(["معرف الجلسة", str(session["id"])])
+    writer.writerow(["معرف الامتحان", str(session["exam_id"])])
+    writer.writerow(["حالة الجلسة", session["status"]])
+    writer.writerow(["كود الماسح", session["scanner_code"] or ""])
+    writer.writerow(["طراز الماسح", session["scanner_model"] or ""])
+    writer.writerow(["جهاز المصدر", session["source_device"] or ""])
+    writer.writerow(["المشغل", session["operator_name"] or ""])
+    writer.writerow(["إجمالي محاولات الصفحات", session["total_pages"]])
+    writer.writerow(["صفحات مستلمة", session["accepted_pages"]])
+    writer.writerow(["صفحات مرفوضة", session["rejected_pages"]])
+    writer.writerow(["صفحات فشل معالجتها", session["failed_pages"]])
+    writer.writerow(["تاريخ البدء", session["started_at"].isoformat() if session["started_at"] else ""])
+    writer.writerow(["تاريخ الإنهاء", session["completed_at"].isoformat() if session["completed_at"] else ""])
+    writer.writerow([])
+    writer.writerow(["الحدث", "المستخدم", "سبب الرفض/الفشل", "التوقيت", "إجمالي المحاولات وقت الحدث", "المرفوض وقت الحدث", "الفاشل وقت الحدث"])
+    for event in events:
+        writer.writerow([
+            event["action"],
+            event["actor_name"] or "",
+            event["reason_code"] or "",
+            event["created_at"].isoformat() if event["created_at"] else "",
+            event["total_pages"] or "",
+            event["rejected_pages"] or "",
+            event["failed_pages"] or "",
+        ])
+    content = "\ufeff" + output.getvalue()
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="scanner-session-{session_id}.csv"'},
+    )
+
+
 @router.post("/scan-sessions/{session_id}/complete")
 def complete_scanner_session(
     session_id: UUID,
