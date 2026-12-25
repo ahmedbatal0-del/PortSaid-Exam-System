@@ -721,7 +721,23 @@ function App() {
               <span className="directory-count">عرض {filteredSessionSheets.length} من {selectedSessionDetail.sheet_count} ورقة</span>
             </div>
             <DataTable headers={['معرّف الورقة','الرقم التسلسلي','الحالة','وقت الاستلام']} rows={filteredSessionSheets.map(sheet=>[sheet.answer_sheet_id,sheet.form_serial,sheet.status,sheet.received_at?new Date(sheet.received_at).toLocaleString('ar-EG'):'—'])}/>
-            <p className="quality-caveat">هذه القائمة توضح الأوراق المسجلة في الجلسة فقط؛ حالة الورقة لا تمثل قياسًا لدقة قراءة OMR أو صحة الإجابات.</p>
+            <h4 className="subheading">السجل الزمني وأحداث التدقيق</h4>
+            {(selectedSessionDetail.events || []).length > 0 ? <>
+              <DataTable headers={['الحدث','المستخدم','سبب الرفض / الفشل','التوقيت']} rows={(selectedSessionDetail.events || []).map(event=>[
+                ({
+                  'scanner_session.started':'بدء جلسة المسح',
+                  'scanner_session.completed':'إنهاء جلسة المسح',
+                  'answer_sheet.received':'استلام ورقة إجابة',
+                  'scanner_page.rejected':'رفض صفحة',
+                  'scanner_page.failed':'فشل معالجة صفحة'
+                })[event.action] || event.action,
+                event.actor_name || '—',
+                event.reason_code || '—',
+                event.created_at ? new Date(event.created_at).toLocaleString('ar-EG') : '—'
+              ])}/>
+              {selectedSessionDetail.events_truncated && <p className="quality-caveat">تم عرض أحدث 200 حدث فقط من سجل هذه الجلسة.</p>}
+            </> : <div className="empty-state compact"><p>لا توجد أحداث تدقيق مرتبطة بهذه الجلسة؛ قد تكون جلسة قديمة سبقت تفعيل تسجيل هذه الأحداث.</p></div>}
+            <p className="quality-caveat">السجل يعرض الأحداث المسجلة فعليًا فقط. استلام الورقة لا يعني اجتياز قراءة OMR أو اعتماد صحة الإجابات.</p>
           </section>}
           <div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه تشغيلي</b><p>كود الماسح والطراز يُدخلان بواسطة المشغل حاليًا ولا يتم التحقق منهما تلقائيًا من تعريف Windows. العدادات تصف محاولات استقبال الصفحات وليست اعتمادًا لجودة الماسح.</p></div></div>
         </section>}
