@@ -463,11 +463,6 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
             "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
             (exam_id, student_id),
         )
-        connection.execute(
-            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
-            (exam_id, post_close_student_id),
-        )
-
     with TestClient(app) as client:
         login = client.post(
             "/api/v1/auth/token",
@@ -1319,6 +1314,10 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
         connection.execute(
             "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
             (exam_id, student_id),
+        )
+        connection.execute(
+            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+            (exam_id, post_close_student_id),
         )
 
     with TestClient(app) as client:
