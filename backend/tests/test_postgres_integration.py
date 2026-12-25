@@ -769,6 +769,7 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
         invalid_file = client.post(
             f"/api/v1/exams/{exam_id}/answer-sheets/intake",
             headers=headers,
+            data={"scan_batch_id": scan_batch_id},
             files={"file": ("scan.png", invalid_image, "image/png")},
         )
         assert invalid_file.status_code == 415
@@ -890,7 +891,7 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
                FROM scan_batches WHERE id = %s""",
             (scan_batch_id,),
         ).fetchone()
-    assert session == ("active", 2, 1, 1, 0)
+    assert session == ("active", 3, 1, 2, 0)
 
 
 def test_versioned_answer_sheet_template_is_approved_and_bound_to_issued_sheet(test_database_url, monkeypatch):
