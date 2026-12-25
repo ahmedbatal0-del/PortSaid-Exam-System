@@ -3,6 +3,7 @@
 import csv
 import io
 import hashlib
+import hmac
 from pathlib import Path
 from decimal import Decimal
 from uuid import UUID
