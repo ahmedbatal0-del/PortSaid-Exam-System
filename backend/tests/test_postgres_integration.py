@@ -1842,3 +1842,106 @@ def test_publication_rejects_approved_result_for_unenrolled_student(test_databas
         ).fetchone()[0]
     assert status == "closed"
     assert result_status == "approved"
+
+
+def test_scanner_session_endpoints_reject_cross_faculty_access(test_database_url, monkeypatch):
+    """A faculty administrator cannot create, list, inspect, or complete another faculty's scan session."""
+    monkeypatch.setattr("backend.app.auth.settings.database_url", test_database_url)
+    monkeypatch.setattr("backend.app.routes.settings.database_url", test_database_url)
+
+    password = "synthetic-cross-faculty-password"
+    super_username = f"scanner-root-{uuid.uuid4().hex}"
+    faculty_username = f"scanner-faculty-{uuid.uuid4().hex}"
+
+    with psycopg.connect(test_database_url) as connection:
+        own_faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (f"OWN-{uuid.uuid4().hex[:10]}", "كلية المستخدم الاصطناعية"),
+        ).fetchone()[0]
+        target_faculty_id = connection.execute(
+            "INSERT INTO faculties (code, name_ar) VALUES (%s, %s) RETURNING id",
+            (f"TGT-{uuid.uuid4().hex[:10]}", "كلية الامتحان الاصطناعية"),
+        ).fetchone()[0]
+        connection.execute(
+            """INSERT INTO users (username, password_hash, full_name, role)
+               VALUES (%s, %s, %s, 'super_admin')""",
+            (super_username, hash_password(password), "Synthetic Root Operator"),
+        )
+        connection.execute(
+            """INSERT INTO users
+                   (username, password_hash, full_name, role, faculty_id)
+               VALUES (%s, %s, %s, 'faculty_admin', %s)""",
+            (faculty_username, hash_password(password), "Synthetic Faculty Admin", own_faculty_id),
+        )
+        exam_id = connection.execute(
+            """INSERT INTO exams
+                   (faculty_id, course_name, exam_title, exam_date, duration_minutes,
+                    total_marks, question_count, status)
+               VALUES (%s, %s, %s, CURRENT_DATE, 60, 20, 20, 'open')
+               RETURNING id""",
+            (target_faculty_id, "Synthetic course", "Cross-faculty scanner test"),
+        ).fetchone()[0]
+
+    with TestClient(app) as client:
+        root_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": super_username, "password": password},
+        )
+        faculty_login = client.post(
+            "/api/v1/auth/token",
+            data={"username": faculty_username, "password": password},
+        )
+        assert root_login.status_code == 200, root_login.text
+        assert faculty_login.status_code == 200, faculty_login.text
+        root_headers = {
+            "Authorization": f"Bearer {root_login.json()['access_token']}"
+        }
+        faculty_headers = {
+            "Authorization": f"Bearer {faculty_login.json()['access_token']}"
+        }
+
+        created = client.post(
+            f"/api/v1/exams/{exam_id}/scan-sessions",
+            headers=root_headers,
+            json={
+                "scanner_code": "SYN-CROSS-01",
+                "scanner_model": "Synthetic Scanner",
+                "source_device": "Synthetic test fixture",
+            },
+        )
+        assert created.status_code == 201, created.text
+        session_id = created.json()["id"]
+
+        create_for_other_faculty = client.post(
+            f"/api/v1/exams/{exam_id}/scan-sessions",
+            headers=faculty_headers,
+            json={
+                "scanner_code": "SYN-CROSS-02",
+                "scanner_model": "Synthetic Scanner",
+            },
+        )
+        list_other_faculty = client.get(
+            f"/api/v1/exams/{exam_id}/scan-sessions",
+            headers=faculty_headers,
+        )
+        inspect_other_faculty = client.get(
+            f"/api/v1/scan-sessions/{session_id}",
+            headers=faculty_headers,
+        )
+        complete_other_faculty = client.post(
+            f"/api/v1/scan-sessions/{session_id}/complete",
+            headers=faculty_headers,
+        )
+
+    assert create_for_other_faculty.status_code == 403
+    assert list_other_faculty.status_code == 403
+    assert inspect_other_faculty.status_code == 403
+    assert complete_other_faculty.status_code == 403
+
+    with psycopg.connect(test_database_url) as connection:
+        sessions = connection.execute(
+            """SELECT status, scanner_code FROM scan_batches
+               WHERE exam_id = %s ORDER BY started_at, id""",
+            (exam_id,),
+        ).fetchall()
+    assert sessions == [("active", "SYN-CROSS-01")]
