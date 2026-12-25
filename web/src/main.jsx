@@ -772,6 +772,24 @@ function App() {
 function Stat({icon:Icon,label,value}) { return <div className="stat-card"><div className="stat-icon"><Icon size={21}/></div><div><small>{label}</small><strong>{value}</strong></div></div>; }
 function Field({label,children}) { return <label className="field"><span>{label}</span>{children}</label>; }
 function DataTable({headers,rows}) { return <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.length ? rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v}</td>)}</tr>) : <tr><td colSpan={headers.length} className="no-data">لا توجد سجلات حتى الآن</td></tr>}</tbody></table></div>; }
-function ExamTable({exams}) { return <DataTable headers={['اسم الامتحان','المقرر','التاريخ','الحالة']} rows={exams.map(e=>[e.exam_title,e.course_name,e.exam_date,e.status==='draft'?'مسودة':e.status])}/>; }
+function ExamTable({exams}) {
+  const [query,setQuery] = useState('');
+  const [status,setStatus] = useState('all');
+  const statusLabels = {draft:'مسودة',approved:'معتمد',open:'مفتوح',closed:'مغلق',published:'منشور',archived:'مؤرشف'};
+  const filtered = exams.filter(exam => {
+    const text = [exam.exam_title,exam.course_name,exam.exam_date].filter(Boolean).join(' ').toLocaleLowerCase('ar');
+    return text.includes(query.trim().toLocaleLowerCase('ar')) && (status==='all' || exam.status===status);
+  });
+  return <div className="exam-directory">
+    <div className="exam-directory-tools">
+      <label className="search-field"><Search size={17}/><input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="ابحث باسم الامتحان أو المقرر أو التاريخ..." aria-label="البحث في الامتحانات"/></label>
+      <label className="exam-status-filter"><span>الحالة</span><select value={status} onChange={e=>setStatus(e.target.value)} aria-label="تصفية الامتحانات حسب الحالة">
+        <option value="all">كل الحالات</option>{Object.entries(statusLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+      </select></label>
+      <span className="directory-count">عرض {filtered.length} من {exams.length} امتحان</span>
+    </div>
+    <DataTable headers={['اسم الامتحان','المقرر','التاريخ','الحالة']} rows={filtered.map(e=>[e.exam_title,e.course_name,e.exam_date,statusLabels[e.status] || e.status || '—'])}/>
+  </div>;
+}
 
 createRoot(document.getElementById('root')).render(<App/>);
