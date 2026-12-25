@@ -1397,6 +1397,16 @@ def test_scanner_session_lifecycle_is_scoped_audited_and_counted(test_database_u
         assert details.json()["session"]["accepted_pages"] == 1
         assert details.json()["session"]["rejected_pages"] == 1
         assert details.json()["sheets"][0]["answer_sheet_id"] == issued.json()["answer_sheet_id"]
+        session_events = details.json()["events"]
+        events_by_action = {event["action"]: event for event in session_events}
+        assert {
+            "scanner_session.started",
+            "answer_sheet.received",
+            "scanner_page.rejected",
+        } <= set(events_by_action)
+        assert events_by_action["scanner_page.rejected"]["reason_code"] == "http_409"
+        assert events_by_action["answer_sheet.received"]["actor_name"] == "Scanner Session Test Admin"
+        assert details.json()["events_truncated"] is False
 
         completed = client.post(
             f"/api/v1/scan-sessions/{session_id}/complete", headers=headers
