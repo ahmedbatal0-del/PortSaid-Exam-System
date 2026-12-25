@@ -4,6 +4,7 @@ import csv
 import io
 import hashlib
 import hmac
+import zipfile
 from pathlib import Path
 from decimal import Decimal
 from uuid import UUID
@@ -486,6 +487,102 @@ def export_published_graded_answer_sheet(
         raise HTTPException(status_code=422, detail="Could not render the published graded answer sheet") from exc
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not export the published graded answer sheet") from exc
+
+
+@router.get("/exams/{exam_id}/graded-sheets.zip")
+async def export_published_graded_answer_sheets_zip(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    """Export all published graded sheets for an exam in one ZIP with an index."""
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT faculty_id FROM exams WHERE id=%s", (exam_id,))
+        exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+        cur.execute(
+            """SELECT r.id, s.student_code, s.full_name, r.score, r.max_score
+               FROM exam_results r
+               JOIN students s ON s.id=r.student_id
+               WHERE r.exam_id=%s AND r.workflow_status='published'
+                 AND r.published_at IS NOT NULL
+               ORDER BY s.student_code""",
+            (exam_id,),
+        )
+        published_results = cur.fetchall()
+
+    if not published_results:
+        raise HTTPException(status_code=404, detail="No published results are available for export")
+    if len(published_results) > 500:
+        raise HTTPException(status_code=413, detail="Export is limited to 500 published answer sheets per request")
+
+    archive_buffer = io.BytesIO()
+    index_buffer = io.StringIO(newline="")
+    writer = csv.writer(index_buffer)
+    writer.writerow(["student_code", "student_name", "score", "max_score", "result_id", "pdf_file", "export_status"])
+    exported_count = 0
+    failed_count = 0
+
+    with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for item in published_results:
+            result_id = item["id"]
+            safe_code = "".join(ch if ch.isalnum() else "_" for ch in str(item["student_code"]))[:48] or "student"
+            filename = f"graded_sheets/{safe_code}-{result_id}.pdf"
+            try:
+                response = export_published_graded_answer_sheet(result_id, user)
+                pdf_bytes = bytearray()
+                async for chunk in response.body_iterator:
+                    if isinstance(chunk, str):
+                        pdf_bytes.extend(chunk.encode("utf-8"))
+                    else:
+                        pdf_bytes.extend(chunk)
+                if not pdf_bytes.startswith(b"%PDF-"):
+                    raise HTTPException(status_code=502, detail="Generated PDF content is invalid")
+                archive.writestr(filename, bytes(pdf_bytes))
+                exported_count += 1
+                writer.writerow([
+                    item["student_code"], item["full_name"], format(Decimal(item["score"]), ".2f"),
+                    format(Decimal(item["max_score"]), ".2f"), str(result_id), filename, "exported",
+                ])
+            except HTTPException as exc:
+                failed_count += 1
+                writer.writerow([
+                    item["student_code"], item["full_name"], format(Decimal(item["score"]), ".2f"),
+                    format(Decimal(item["max_score"]), ".2f"), str(result_id), "",
+                    f"failed:{exc.status_code}:{str(exc.detail)[:160]}",
+                ])
+        archive.writestr("index.csv", "\ufeff" + index_buffer.getvalue())
+        archive.writestr(
+            "README.txt",
+            (
+                f"Exam: {exam_id}\nPublished results found: {len(published_results)}\n"
+                f"PDF files exported: {exported_count}\nFailed exports: {failed_count}\n"
+                "Only published results are included. The original scanned images remain unchanged.\n"
+            ),
+        )
+
+    archive_bytes = archive_buffer.getvalue()
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+               VALUES (%s, 'exam_results.graded_sheets.bulk_exported', 'exam', %s, %s)""",
+            (user["id"], exam_id, Jsonb({
+                "published_results": len(published_results),
+                "exported_count": exported_count,
+                "failed_count": failed_count,
+                "format": "zip",
+            })),
+        )
+    return StreamingResponse(
+        iter([archive_bytes]),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="exam-{exam_id}-graded-sheets.zip"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/exam-results/{result_id}/review")
