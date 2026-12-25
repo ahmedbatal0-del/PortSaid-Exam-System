@@ -1420,24 +1420,31 @@ def export_scanner_session_report(
 
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(["نوع التقرير", "تقرير جلسة مسح"])
-    writer.writerow(["معرف الجلسة", str(session["id"])])
-    writer.writerow(["معرف الامتحان", str(session["exam_id"])])
-    writer.writerow(["حالة الجلسة", session["status"]])
-    writer.writerow(["كود الماسح", session["scanner_code"] or ""])
-    writer.writerow(["طراز الماسح", session["scanner_model"] or ""])
-    writer.writerow(["جهاز المصدر", session["source_device"] or ""])
-    writer.writerow(["المشغل", session["operator_name"] or ""])
-    writer.writerow(["إجمالي محاولات الصفحات", session["total_pages"]])
-    writer.writerow(["صفحات مستلمة", session["accepted_pages"]])
-    writer.writerow(["صفحات مرفوضة", session["rejected_pages"]])
-    writer.writerow(["صفحات فشل معالجتها", session["failed_pages"]])
-    writer.writerow(["تاريخ البدء", session["started_at"].isoformat() if session["started_at"] else ""])
-    writer.writerow(["تاريخ الإنهاء", session["completed_at"].isoformat() if session["completed_at"] else ""])
-    writer.writerow([])
-    writer.writerow(["الحدث", "المستخدم", "سبب الرفض/الفشل", "التوقيت", "إجمالي المحاولات وقت الحدث", "المرفوض وقت الحدث", "الفاشل وقت الحدث"])
+    def write_row(values):
+        safe_values = [
+            ("'" + value) if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r"))
+            else value
+            for value in values
+        ]
+        writer.writerow(safe_values)
+    write_row(["نوع التقرير", "تقرير جلسة مسح"])
+    write_row(["معرف الجلسة", str(session["id"])])
+    write_row(["معرف الامتحان", str(session["exam_id"])])
+    write_row(["حالة الجلسة", session["status"]])
+    write_row(["كود الماسح", session["scanner_code"] or ""])
+    write_row(["طراز الماسح", session["scanner_model"] or ""])
+    write_row(["جهاز المصدر", session["source_device"] or ""])
+    write_row(["المشغل", session["operator_name"] or ""])
+    write_row(["إجمالي محاولات الصفحات", session["total_pages"]])
+    write_row(["صفحات مستلمة", session["accepted_pages"]])
+    write_row(["صفحات مرفوضة", session["rejected_pages"]])
+    write_row(["صفحات فشل معالجتها", session["failed_pages"]])
+    write_row(["تاريخ البدء", session["started_at"].isoformat() if session["started_at"] else ""])
+    write_row(["تاريخ الإنهاء", session["completed_at"].isoformat() if session["completed_at"] else ""])
+    write_row([])
+    write_row(["الحدث", "المستخدم", "سبب الرفض/الفشل", "التوقيت", "إجمالي المحاولات وقت الحدث", "المرفوض وقت الحدث", "الفاشل وقت الحدث"])
     for event in events:
-        writer.writerow([
+        write_row([
             event["action"],
             event["actor_name"] or "",
             event["reason_code"] or "",
