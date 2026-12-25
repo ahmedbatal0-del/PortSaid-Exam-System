@@ -459,9 +459,13 @@ def test_manual_grading_uses_question_weights_and_requires_closed_exam(
                RETURNING id""",
             (faculty_id, "مقرر اصطناعي", "امتحان تصحيح تجريبي"),
         ).fetchone()[0]
-        connection.executemany(
+        connection.execute(
             "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
-            [(exam_id, student_id), (exam_id, post_close_student_id)],
+            (exam_id, student_id),
+        )
+        connection.execute(
+            "INSERT INTO exam_enrollments (exam_id, student_id) VALUES (%s, %s)",
+            (exam_id, post_close_student_id),
         )
 
     with TestClient(app) as client:
