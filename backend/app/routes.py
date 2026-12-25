@@ -1301,6 +1301,160 @@ def create_scanner_session(
     return session
 
 
+def _build_exam_scanner_aggregate(exam_id: UUID, user):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT faculty_id FROM exams WHERE id = %s", (exam_id,))
+        exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+        cur.execute(
+            """SELECT b.id, b.status, b.scanner_code, b.scanner_model,
+                      b.total_pages, b.accepted_pages, b.rejected_pages, b.failed_pages
+               FROM scan_batches b WHERE b.exam_id = %s
+               ORDER BY b.started_at, b.id""",
+            (exam_id,),
+        )
+        sessions = cur.fetchall()
+        cur.execute(
+            """SELECT b.id AS session_id, b.scanner_code, b.scanner_model,
+                      a.action, a.details->>'reason_code' AS reason_code
+               FROM scan_batches b
+               JOIN audit_logs a
+                 ON (a.entity_type = 'scan_batch' AND a.entity_id = b.id)
+                 OR (a.entity_type = 'answer_sheet'
+                     AND a.details->>'scan_batch_id' = b.id::text)
+               WHERE b.exam_id = %s
+                 AND a.action IN ('scanner_page.rejected', 'scanner_page.failed')""",
+            (exam_id,),
+        )
+        events = cur.fetchall()
+
+    total = {"sessions": len(sessions), "attempts": 0, "accepted": 0,
+             "rejected": 0, "failed": 0, "unclassified": 0}
+    status_counts = {}
+    scanners = {}
+    session_ids = {str(row["id"]) for row in sessions}
+    for row in sessions:
+        status_counts[row["status"]] = status_counts.get(row["status"], 0) + 1
+        attempts = int(row["total_pages"] or 0)
+        accepted = int(row["accepted_pages"] or 0)
+        rejected = int(row["rejected_pages"] or 0)
+        failed = int(row["failed_pages"] or 0)
+        unclassified = max(0, attempts - accepted - rejected - failed)
+        for key, value in (("attempts", attempts), ("accepted", accepted),
+                           ("rejected", rejected), ("failed", failed),
+                           ("unclassified", unclassified)):
+            total[key] += value
+        key = (row["scanner_code"] or "غير محدد", row["scanner_model"] or "غير محدد")
+        item = scanners.setdefault(key, {
+            "scanner_code": key[0], "scanner_model": key[1], "sessions": 0,
+            "attempts": 0, "accepted": 0, "rejected": 0, "failed": 0,
+            "unclassified": 0, "audited_reject_fail_events": 0,
+        })
+        item["sessions"] += 1
+        item["attempts"] += attempts
+        item["accepted"] += accepted
+        item["rejected"] += rejected
+        item["failed"] += failed
+        item["unclassified"] += unclassified
+
+    reasons = {}
+    for event in events:
+        code = event["reason_code"] or "غير مسجل"
+        action_label = "رفض" if event["action"] == "scanner_page.rejected" else "فشل"
+        key = (action_label, code)
+        reasons[key] = reasons.get(key, 0) + 1
+        scanner_key = (event["scanner_code"] or "غير محدد",
+                       event["scanner_model"] or "غير محدد")
+        item = scanners.get(scanner_key)
+        if item:
+            item["audited_reject_fail_events"] += 1
+
+    denominator = total["attempts"]
+    percentages = {
+        key: round(total[key] * 100 / denominator, 2) if denominator else 0
+        for key in ("accepted", "rejected", "failed", "unclassified")
+    }
+    scanner_rows = []
+    for item in scanners.values():
+        item["audit_coverage"] = (
+            "توجد أحداث رفض/فشل مدققة" if item["audited_reject_fail_events"]
+            else "لا توجد أحداث رفض/فشل مدققة؛ لا يمكن تقييم تغطية الأسباب"
+        )
+        scanner_rows.append(item)
+    return {
+        "exam_id": str(exam_id),
+        "summary": total,
+        "percentages_of_attempts": percentages,
+        "session_status_counts": status_counts,
+        "reason_distribution": [
+            {"type": key[0], "reason_code": key[1], "count": count}
+            for key, count in sorted(reasons.items())
+        ],
+        "scanner_comparison": sorted(
+            scanner_rows, key=lambda item: (item["scanner_code"], item["scanner_model"])
+        ),
+        "audit_event_count": len(events),
+        "dataset_scope": "جميع جلسات هذا الامتحان فقط",
+        "interpretation_note": (
+            "المؤشرات تصف استقبال الصفحات وسجل التدقيق، ولا تقيس دقة OMR أو صحة التصحيح. "
+            "الجلسات النشطة والمكتملة معروضة ضمن الإجمالي مع فصل حالتها."
+        ),
+    }
+
+
+@router.get("/exams/{exam_id}/scan-sessions/aggregate")
+def aggregate_exam_scanner_sessions(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    return _build_exam_scanner_aggregate(exam_id, user)
+
+
+@router.get("/exams/{exam_id}/scan-sessions/aggregate.csv")
+def export_exam_scanner_aggregate(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    report = _build_exam_scanner_aggregate(exam_id, user)
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    def write_row(values):
+        writer.writerow([
+            ("'" + value) if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\\t", "\\r"))
+            else value for value in values
+        ])
+    write_row(["نوع التقرير", "التقرير التجميعي لجلسات المسح"])
+    write_row(["معرف الامتحان", report["exam_id"]])
+    write_row(["عدد الجلسات", report["summary"]["sessions"]])
+    write_row(["إجمالي المحاولات", report["summary"]["attempts"]])
+    write_row(["مقبولة", report["summary"]["accepted"], report["percentages_of_attempts"]["accepted"]])
+    write_row(["مرفوضة", report["summary"]["rejected"], report["percentages_of_attempts"]["rejected"]])
+    write_row(["فاشلة", report["summary"]["failed"], report["percentages_of_attempts"]["failed"]])
+    write_row(["غير مصنفة", report["summary"]["unclassified"], report["percentages_of_attempts"]["unclassified"]])
+    write_row([])
+    write_row(["الحالة", "عدد الجلسات"])
+    for key, value in report["session_status_counts"].items():
+        write_row([key, value])
+    write_row([])
+    write_row(["نوع الحدث", "سبب الرفض/الفشل", "عدد الأحداث"])
+    for item in report["reason_distribution"]:
+        write_row([item["type"], item["reason_code"], item["count"]])
+    write_row([])
+    write_row(["كود الماسح", "الطراز", "الجلسات", "المحاولات", "مقبولة", "مرفوضة", "فاشلة", "غير مصنفة", "أحداث رفض/فشل مدققة", "تغطية التدقيق"])
+    for item in report["scanner_comparison"]:
+        write_row([item["scanner_code"], item["scanner_model"], item["sessions"],
+                   item["attempts"], item["accepted"], item["rejected"], item["failed"],
+                   item["unclassified"], item["audited_reject_fail_events"], item["audit_coverage"]])
+    content = "\\ufeff" + output.getvalue()
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="exam-scan-aggregate-{exam_id}.csv"'},
+    )
+
+
 @router.get("/exams/{exam_id}/scan-sessions")
 def list_scanner_sessions(
     exam_id: UUID,
