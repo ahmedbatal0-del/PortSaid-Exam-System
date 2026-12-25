@@ -277,3 +277,18 @@ th{border-bottom:2px solid #d8e8f1}
 :where(button,a,input,select,textarea,[tabindex]):focus-visible{outline:3px solid #d6a84b;outline-offset:3px}
 button:disabled{cursor:not-allowed}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+
+/* Student results directory: local-only search and workflow status filtering. */
+.results-directory-tools{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:18px 0 12px;
+}
+.results-directory-tools .search-field{flex:1 1 280px;width:auto}
+.results-directory-tools .exam-status-filter{flex:0 1 auto}
+.results-directory-tools .exam-status-filter select{min-height:42px;min-width:150px;padding:0 10px;border:1px solid #d8e8f1;border-radius:10px;background:#fff;color:#17344b;font:inherit}
+@media(max-width:640px){
+  .results-directory-tools{align-items:stretch}
+  .results-directory-tools .search-field,.results-directory-tools .exam-status-filter{flex:1 1 100%;width:100%}
+  .results-directory-tools .exam-status-filter select{flex:1;min-width:0}
+  .results-directory-tools .directory-count{white-space:normal}
+}
