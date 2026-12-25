@@ -292,3 +292,23 @@ button:disabled{cursor:not-allowed}
   .results-directory-tools .exam-status-filter select{flex:1;min-width:0}
   .results-directory-tools .directory-count{white-space:normal}
 }
+
+
+/* Student result review differences and approval history. */
+.result-change-legend{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;margin:14px 0 8px;font-size:12px}
+.change-badge,.unchanged-badge{display:inline-flex;align-items:center;padding:4px 9px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.change-badge{background:#fff0ed;color:#a93226;border:1px solid #f2c4bd}
+.unchanged-badge{background:#edf7f1;color:#246b45;border:1px solid #c7e5d2}
+.workflow-timeline{margin:20px 0;padding:16px;border:1px solid var(--line,#dce3e8);border-radius:12px;background:var(--surface,#fff)}
+.workflow-timeline .panel-head{margin-bottom:12px}
+.workflow-timeline h4{margin:0;font-size:16px;color:var(--psu-navy,#12324d)}
+.workflow-event-list{list-style:none;margin:0;padding:0 4px 0 0}
+.workflow-event-list li{position:relative;display:flex;gap:12px;padding:0 0 18px}
+.workflow-event-list li:not(:last-child):after{content:"";position:absolute;right:5px;top:13px;bottom:0;width:2px;background:#dce8ef}
+.workflow-event-marker{position:relative;z-index:1;width:12px;height:12px;flex:0 0 12px;margin-top:4px;border-radius:50%;background:var(--psu-blue,#258cc4);box-shadow:0 0 0 3px #eaf5fb}
+.workflow-event-content{display:grid;gap:4px;min-width:0}
+.workflow-event-content strong{color:var(--psu-navy,#12324d);font-size:13px}
+.workflow-event-content span,.workflow-event-content time{color:var(--muted,#667788);font-size:12px;overflow-wrap:anywhere}
+.workflow-event-content p{margin:4px 0 0;padding:8px 10px;border-radius:8px;background:var(--surface-muted,#f5f7f8);font-size:12px;line-height:1.7}
+.timeline-empty{color:var(--muted,#667788);font-size:13px}
+@media(max-width:520px){.workflow-timeline{padding:12px}.result-change-legend{align-items:flex-start;flex-direction:column}.workflow-event-list li{padding-bottom:16px}}
