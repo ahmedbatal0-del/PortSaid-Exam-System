@@ -701,6 +701,17 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
             data={"username": username, "password": password},
         )
         headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        scanner_session = client.post(
+            f"/api/v1/exams/{exam_id}/scan-sessions",
+            headers=headers,
+            json={
+                "scanner_code": "SYN-INTAKE-01",
+                "scanner_model": "Synthetic Intake Scanner",
+                "source_device": "Automated integration test",
+            },
+        )
+        assert scanner_session.status_code == 201, scanner_session.text
+        scan_batch_id = scanner_session.json()["id"]
         scoped_login = client.post(
             "/api/v1/auth/token",
             data={"username": scoped_username, "password": scoped_password},
@@ -833,6 +844,7 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
         upload = client.post(
             f"/api/v1/exams/{exam_id}/answer-sheets/intake",
             headers=headers,
+            data={"scan_batch_id": scan_batch_id},
             files={"file": ("scan.png", scan, "image/png")},
         )
         assert upload.status_code == 201, upload.text
@@ -842,6 +854,7 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
         duplicate = client.post(
             f"/api/v1/exams/{exam_id}/answer-sheets/intake",
             headers=headers,
+            data={"scan_batch_id": scan_batch_id},
             files={"file": ("scan.png", scan, "image/png")},
         )
         assert duplicate.status_code == 409
@@ -869,7 +882,15 @@ def test_answer_sheet_identity_ticket_and_intake_are_single_use(
     assert audit == {
         "exam_id": str(exam_id),
         "image_sha256": upload.json()["image_sha256"],
+        "scan_batch_id": str(scan_batch_id),
     }
+    with psycopg.connect(test_database_url) as connection:
+        session = connection.execute(
+            """SELECT status, total_pages, accepted_pages, rejected_pages, failed_pages
+               FROM scan_batches WHERE id = %s""",
+            (scan_batch_id,),
+        ).fetchone()
+    assert session == ("active", 2, 1, 1, 0)
 
 
 def test_versioned_answer_sheet_template_is_approved_and_bound_to_issued_sheet(test_database_url, monkeypatch):
