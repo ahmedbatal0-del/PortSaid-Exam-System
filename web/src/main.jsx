@@ -736,7 +736,7 @@ function App() {
             workflowStatusLabel(result.workflow_status), result.grading_version,
             <button className="text-button" onClick={()=>inspectExamResult(result.id)}>عرض النتيجة</button>
           ])}/>
-          {selectedResult && <section className="omr-quality-panel">
+          {selectedResult && <section className="omr-quality-panel student-result-detail-panel">
             <div className="panel-head">
               <div><h3>تفاصيل نتيجة الطالب</h3><p>{selectedResult.student_code} · {selectedResult.student_name}</p></div>
               <div className="row-actions results-actions">
