@@ -94,3 +94,8 @@ class Message(BaseModel):
 
 class ExamEnrollmentCreate(BaseModel):
     student_ids: list[UUID] = Field(min_length=1, max_length=5000)
+
+
+class LateExamEnrollmentCreate(BaseModel):
+    student_id: UUID
+    reason: str = Field(min_length=10, max_length=1000)
