@@ -116,7 +116,7 @@ def create_omr_grades(
                     status_code=409,
                     detail={
                         "message": "Every enrolled student must be active and have an answer sheet before grading",
-                        "enrolled_count": enrolled_count,
+                        "eligible_count": eligible_count,
                         "eligible_answer_sheets": len(candidates),
                     },
                 )
@@ -768,7 +768,7 @@ def publish_exam_results(
                 raise HTTPException(
                     status_code=409,
                     detail={
-                        "message": "Every enrolled student must have exactly one approved result before publication",
+                        "message": "Every eligible enrolled or late-manual-grading student must have exactly one approved result before publication",
                         "eligible_count": eligible,
                         "result_count": counts["result_count"],
                         "approved_count": counts["approved_count"],
@@ -837,10 +837,12 @@ def export_published_exam_results(
         )
         rows = cur.fetchall()
         cur.execute(
-            "SELECT COUNT(*) AS enrolled_count FROM exam_enrollments WHERE exam_id=%s AND status='enrolled'",
+            """SELECT COUNT(*) AS eligible_count
+               FROM exam_enrollments
+               WHERE exam_id=%s AND status IN ('enrolled', 'late_manual_grading')""",
             (exam_id,),
         )
-        enrolled_count = cur.fetchone()["enrolled_count"]
+        eligible_count = cur.fetchone()["eligible_count"]
         if enrolled_count == 0 or len(rows) != enrolled_count:
             raise HTTPException(status_code=409, detail="Published results are incomplete for enrolled students")
 
