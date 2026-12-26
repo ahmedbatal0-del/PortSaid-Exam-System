@@ -12,7 +12,12 @@ BmpValidationRejectsShortFile();
 BmpValidationRejectsWrongSignature();
 ProgressReporterClampsAndDeduplicates();
 WiaErrorMessagesIdentifyPaperJam();
-Console.WriteLine("All scanner client policy, BMP validation, progress, WIA error mapping, and STA runner tests passed.");
+PreflightAcceptsValidPngAndJpeg();
+PreflightRejectsDuplicateContent();
+PreflightRejectsExtensionMismatch();
+PreflightRejectsOversizedFile();
+PreflightRejectsMissingFile();
+Console.WriteLine("All scanner client policy, preflight, BMP validation, progress, WIA error mapping, and STA runner tests passed.");
 
 static async Task StopOnFirstFailureStopsLaterPages()
 {
@@ -197,4 +202,77 @@ static void WiaErrorMessagesIdentifyPaperJam()
 sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
 {
     public void Report(T value) => report(value);
+}
+
+
+static void PreflightAcceptsValidPngAndJpeg()
+{
+    var png = CreateTempImage(".png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01]);
+    var jpg = CreateTempImage(".jpg", [0xFF, 0xD8, 0xFF, 0x01, 0x02]);
+    try
+    {
+        var prepared = ScanBatchPreflight.Prepare([png, jpg]);
+        Assert(prepared.Count == 2, "Preflight should accept one valid PNG and one valid JPEG.");
+        Assert(prepared[0].MediaType == "image/png" && prepared[1].MediaType == "image/jpeg",
+            "Preflight should assign the correct media types.");
+        Assert(prepared.All(x => x.Sha256.Length == 64 && x.Length > 0),
+            "Preflight should calculate SHA-256 and file lengths.");
+    }
+    finally { File.Delete(png); File.Delete(jpg); }
+}
+
+static void PreflightRejectsDuplicateContent()
+{
+    var first = CreateTempImage(".png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01]);
+    var second = CreateTempImage(".png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01]);
+    try
+    {
+        var rejected = false;
+        try { ScanBatchPreflight.Prepare([first, second]); }
+        catch (InvalidDataException ex) when (ex.Message.Contains("مكررة", StringComparison.Ordinal)) { rejected = true; }
+        Assert(rejected, "Preflight must reject duplicate image content before upload.");
+    }
+    finally { File.Delete(first); File.Delete(second); }
+}
+
+static void PreflightRejectsExtensionMismatch()
+{
+    var path = CreateTempImage(".png", [0xFF, 0xD8, 0xFF, 0x01, 0x02]);
+    try
+    {
+        var rejected = false;
+        try { ScanBatchPreflight.Prepare([path]); }
+        catch (InvalidDataException) { rejected = true; }
+        Assert(rejected, "Preflight must reject an image whose signature does not match its extension.");
+    }
+    finally { File.Delete(path); }
+}
+
+static void PreflightRejectsOversizedFile()
+{
+    var path = CreateTempImage(".png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01]);
+    try
+    {
+        var rejected = false;
+        try { ScanBatchPreflight.Prepare([path], maxBytes: 8); }
+        catch (InvalidDataException) { rejected = true; }
+        Assert(rejected, "Preflight must reject files larger than the configured limit.");
+    }
+    finally { File.Delete(path); }
+}
+
+static void PreflightRejectsMissingFile()
+{
+    var path = Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}.png");
+    var rejected = false;
+    try { ScanBatchPreflight.Prepare([path]); }
+    catch (FileNotFoundException) { rejected = true; }
+    Assert(rejected, "Preflight must reject missing files before upload.");
+}
+
+static string CreateTempImage(string extension, byte[] bytes)
+{
+    var path = Path.Combine(Path.GetTempPath(), $"portsaid-preflight-{Guid.NewGuid():N}{extension}");
+    File.WriteAllBytes(path, bytes);
+    return path;
 }
