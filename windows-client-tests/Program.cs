@@ -204,7 +204,7 @@ static void WiaErrorMessagesIdentifyPaperJam()
 static void PreflightAcceptsValidPngAndJpeg()
 {
     var png = CreateTempImage(".png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01]);
-    var jpg = CreateTempImage(".jpg", [0xFF, 0xD8, 0xFF, 0x01, 0x02]);
+    var jpg = CreateTempImage(".jpg", [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46]);
     try
     {
         var prepared = ScanBatchPreflight.Prepare([png, jpg]);
