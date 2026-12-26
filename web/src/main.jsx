@@ -744,6 +744,11 @@ function App() {
                 <button className="text-button" onClick={()=>setSelectedResult(null)}>إغلاق التفاصيل</button>
               </div>
             </div>
+            <div className="print-report-meta">
+              <strong>جامعة بورسعيد</strong>
+              <span>نظام التصحيح الإلكتروني — تقرير تفصيلي لنتيجة الطالب</span>
+              <span>تاريخ إعداد التقرير: {new Date().toLocaleString('ar-EG')}</span>
+            </div>
             <div className="omr-quality-grid">
               <div className="quality-metric"><small>الدرجة</small><strong>{selectedResult.score} / {selectedResult.max_score}</strong></div>
               <div className="quality-metric"><small>الحالة</small><strong>{workflowStatusLabel(selectedResult.workflow_status)}</strong></div>
@@ -764,6 +769,7 @@ function App() {
               answer.reviewed_at ? <span className="unchanged-badge">تمت المراجعة</span> : (answer.is_ambiguous ? <span className="change-badge">تحتاج مراجعة</span> : 'لا توجد إشارة غموض'),
               answer.answer_changed ? <span className="change-badge">تغيرت</span> : (answer.reviewed_at ? <span className="unchanged-badge">دون تغيير</span> : '—')
             ])}/>
+            <p className="print-report-note">ملاحظة فنية: مؤشر الفارق الاسترشادي ناتج عن الفرق بين أعلى درجتين في قراءة العلامات، ولا يمثل احتمالًا إحصائيًا معايرًا لصحة القراءة.</p>
             <div className="workflow-timeline">
               <div className="panel-head"><div><h4>سجل المراجعة والاعتماد</h4><p>تسلسل الإجراءات المسجلة على هذه النتيجة</p></div></div>
               {(selectedResult.workflow_events || []).length > 0 ? <ol className="workflow-event-list">
