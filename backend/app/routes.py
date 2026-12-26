@@ -2528,7 +2528,8 @@ def manually_grade_exam(
                 )
             cur.execute(
                 """SELECT 1 FROM exam_enrollments
-                   WHERE exam_id = %s AND student_id = %s AND status = 'enrolled'""",
+                   WHERE exam_id = %s AND student_id = %s
+                      AND status IN ('enrolled', 'late_manual_grading')""",
                 (exam_id, payload.student_id),
             )
             if not cur.fetchone():
@@ -2755,7 +2756,7 @@ def late_enroll_student_for_manual_grading(
     payload: LateExamEnrollmentCreate,
     user=Depends(require_roles("super_admin", "university_admin", "faculty_admin")),
 ):
-    """Allow a documented administrative enrollment after closure, only for manual grading."""
+    """Create a separately tracked late enrollment usable only for manual grading."""
     try:
         with connect() as conn, conn.cursor() as cur:
             cur.execute(
@@ -2794,25 +2795,23 @@ def late_enroll_student_for_manual_grading(
             cur.execute(
                 """INSERT INTO exam_enrollments
                        (exam_id, student_id, status, enrolled_by)
-                   VALUES (%s, %s, 'enrolled', %s)
-                   ON CONFLICT (exam_id, student_id) DO UPDATE
-                   SET status = 'enrolled', enrolled_by = EXCLUDED.enrolled_by,
-                       enrolled_at = NOW(), updated_at = NOW()
-                   WHERE exam_enrollments.status = 'withdrawn'
+                   VALUES (%s, %s, 'late_manual_grading', %s)
+                   ON CONFLICT (exam_id, student_id) DO NOTHING
                    RETURNING student_id""",
                 (exam_id, payload.student_id, user["id"]),
             )
-            changed = cur.fetchone()
-            if not changed:
+            inserted = cur.fetchone()
+            if not inserted:
                 cur.execute(
                     """SELECT 1 FROM exam_enrollments
-                       WHERE exam_id = %s AND student_id = %s AND status = 'enrolled'""",
+                       WHERE exam_id = %s AND student_id = %s
+                         AND status = 'late_manual_grading'""",
                     (exam_id, payload.student_id),
                 )
                 if not cur.fetchone():
                     raise HTTPException(
                         status_code=409,
-                        detail="Could not establish an active exam enrollment",
+                        detail="Student already has a different enrollment status for this exam",
                     )
             cur.execute(
                 """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
@@ -2825,6 +2824,7 @@ def late_enroll_student_for_manual_grading(
                         "reason": payload.reason.strip(),
                         "purpose": "manual_grading_only",
                         "exam_status": "closed",
+                        "enrollment_status": "late_manual_grading",
                     }),
                 ),
             )
@@ -2832,6 +2832,7 @@ def late_enroll_student_for_manual_grading(
             "exam_id": exam_id,
             "student_id": payload.student_id,
             "enrolled": True,
+            "enrollment_status": "late_manual_grading",
             "purpose": "manual_grading_only",
         }
     except HTTPException:
