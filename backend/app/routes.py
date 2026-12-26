@@ -36,6 +36,7 @@ from .schemas import (
     AnswerSheetTemplateCreate,
     ExamCreate,
     ExamEnrollmentCreate,
+    LateExamEnrollmentCreate,
     ExamStatusUpdate,
     FacultyCreate,
     ManualGradeCreate,
@@ -2746,6 +2747,98 @@ def enroll_students_in_exam(
     except Exception as exc:
         logger.exception("Exam enrollment failed for exam %s", exam_id)
         raise HTTPException(status_code=503, detail="Could not enroll students") from exc
+
+
+@router.post("/exams/{exam_id}/late-enrollments", status_code=200)
+def late_enroll_student_for_manual_grading(
+    exam_id: UUID,
+    payload: LateExamEnrollmentCreate,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin")),
+):
+    """Allow a documented administrative enrollment after closure, only for manual grading."""
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, faculty_id, status FROM exams WHERE id = %s FOR UPDATE",
+                (exam_id,),
+            )
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            if exam["status"] != "closed":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Late administrative enrollment is available only for closed exams",
+                )
+            cur.execute(
+                """SELECT 1 FROM exam_results
+                   WHERE exam_id = %s AND student_id = %s""",
+                (exam_id, payload.student_id),
+            )
+            if cur.fetchone():
+                raise HTTPException(
+                    status_code=409,
+                    detail="A result already exists; late enrollment cannot change an existing result",
+                )
+            cur.execute(
+                """SELECT id FROM students
+                   WHERE id = %s AND faculty_id = %s AND is_active = TRUE""",
+                (payload.student_id, exam["faculty_id"]),
+            )
+            if not cur.fetchone():
+                raise HTTPException(
+                    status_code=422,
+                    detail="Student is inactive, unknown, or belongs to another faculty",
+                )
+            cur.execute(
+                """INSERT INTO exam_enrollments
+                       (exam_id, student_id, status, enrolled_by)
+                   VALUES (%s, %s, 'enrolled', %s)
+                   ON CONFLICT (exam_id, student_id) DO UPDATE
+                   SET status = 'enrolled', enrolled_by = EXCLUDED.enrolled_by,
+                       enrolled_at = NOW(), updated_at = NOW()
+                   WHERE exam_enrollments.status = 'withdrawn'
+                   RETURNING student_id""",
+                (exam_id, payload.student_id, user["id"]),
+            )
+            changed = cur.fetchone()
+            if not changed:
+                cur.execute(
+                    """SELECT 1 FROM exam_enrollments
+                       WHERE exam_id = %s AND student_id = %s AND status = 'enrolled'""",
+                    (exam_id, payload.student_id),
+                )
+                if not cur.fetchone():
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Could not establish an active exam enrollment",
+                    )
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, 'exam.student.late_enrolled_for_manual_grading', 'exam', %s, %s)""",
+                (
+                    user["id"],
+                    exam_id,
+                    Jsonb({
+                        "student_id": str(payload.student_id),
+                        "reason": payload.reason.strip(),
+                        "purpose": "manual_grading_only",
+                        "exam_status": "closed",
+                    }),
+                ),
+            )
+        return {
+            "exam_id": exam_id,
+            "student_id": payload.student_id,
+            "enrolled": True,
+            "purpose": "manual_grading_only",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Late exam enrollment failed for exam %s", exam_id)
+        raise HTTPException(status_code=503, detail="Could not complete late administrative enrollment") from exc
 
 
 @router.get("/exams/{exam_id}/enrollments")
