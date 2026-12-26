@@ -11,7 +11,7 @@ import zxingcpp
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from PIL import Image, UnidentifiedImageError
 
-from .auth import get_current_user
+from .auth import enforce_faculty_scope, get_current_user, get_db
 
 router = APIRouter(
     prefix="/api/v1",
@@ -111,6 +111,69 @@ def decode_barcodes_from_image(content: bytes) -> dict:
         "items": items,
         "identity_verified": False,
         "notice": "Decoded code contents are untrusted and do not verify student or answer-sheet identity.",
+    }
+
+
+@router.get("/codes/resolve")
+def resolve_decoded_code(
+    value: str,
+    exam_id: str | None = None,
+    user=Depends(get_current_user),
+):
+    """Look up an exact student code or exam seat number; never verifies identity."""
+    value = value.strip()
+    if not value or len(value) > 100:
+        raise HTTPException(status_code=422, detail="Code value must contain 1 to 100 characters")
+
+    try:
+        with get_db() as conn, conn.cursor() as cur:
+            if exam_id:
+                cur.execute("SELECT faculty_id FROM exams WHERE id=%s", (exam_id,))
+                exam = cur.fetchone()
+                if not exam:
+                    raise HTTPException(status_code=404, detail="Exam not found")
+                enforce_faculty_scope(user, exam["faculty_id"])
+                cur.execute(
+                    """SELECT DISTINCT s.id, s.student_code, s.full_name,
+                              a.seat_number
+                       FROM students s
+                       LEFT JOIN exam_student_seat_assignments a
+                         ON a.student_id=s.id AND a.exam_id=%s
+                       WHERE s.is_active=TRUE
+                         AND (s.student_code=%s OR a.seat_number=%s)
+                         AND s.faculty_id=%s
+                       ORDER BY s.student_code
+                       LIMIT 5""",
+                    (exam_id, value, value, exam["faculty_id"]),
+                )
+            else:
+                if user["role"] in ("super_admin", "university_admin"):
+                    cur.execute(
+                        """SELECT id, student_code, full_name, NULL::text AS seat_number
+                           FROM students WHERE student_code=%s AND is_active=TRUE
+                           LIMIT 5""",
+                        (value,),
+                    )
+                else:
+                    cur.execute(
+                        """SELECT id, student_code, full_name, NULL::text AS seat_number
+                           FROM students
+                           WHERE student_code=%s AND is_active=TRUE AND faculty_id=%s
+                           LIMIT 5""",
+                        (value, user["faculty_id"]),
+                    )
+            candidates = cur.fetchall()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not resolve decoded code") from exc
+
+    return {
+        "match_status": "not_found" if not candidates else ("matched" if len(candidates) == 1 else "ambiguous"),
+        "candidate_count": len(candidates),
+        "candidates": candidates,
+        "identity_verified": False,
+        "notice": "This is an exact directory match only. Verify the student and answer-sheet QR separately.",
     }
 
 
