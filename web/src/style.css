@@ -317,9 +317,9 @@ button:disabled{cursor:not-allowed}
 /* Print only the selected student result details report. */
 @media print {
   body * { visibility: hidden !important; }
-  .omr-quality-panel,
-  .omr-quality-panel * { visibility: visible !important; }
-  .omr-quality-panel {
+  .student-result-detail-panel,
+  .student-result-detail-panel * { visibility: visible !important; }
+  .student-result-detail-panel {
     position: absolute !important;
     inset: 0 auto auto 0 !important;
     width: 100% !important;
@@ -333,17 +333,17 @@ button:disabled{cursor:not-allowed}
     color: #111 !important;
     overflow: visible !important;
   }
-  .omr-quality-panel .results-actions,
-  .omr-quality-panel button,
-  .omr-quality-panel textarea,
-  .omr-quality-panel .quality-caveat { display: none !important; }
-  .omr-quality-panel .omr-quality-grid { break-inside: avoid; }
-  .omr-quality-panel .workflow-timeline,
-  .omr-quality-panel table { break-inside: auto; }
-  .omr-quality-panel tr,
-  .omr-quality-panel .workflow-event-list li { break-inside: avoid; }
-  .omr-quality-panel table { width: 100% !important; font-size: 9pt !important; }
-  .omr-quality-panel th,
-  .omr-quality-panel td { color: #111 !important; background: #fff !important; }
+  .student-result-detail-panel .results-actions,
+  .student-result-detail-panel button,
+  .student-result-detail-panel textarea,
+  .student-result-detail-panel .quality-caveat { display: none !important; }
+  .student-result-detail-panel .omr-quality-grid { break-inside: avoid; }
+  .student-result-detail-panel .workflow-timeline,
+  .student-result-detail-panel table { break-inside: auto; }
+  .student-result-detail-panel tr,
+  .student-result-detail-panel .workflow-event-list li { break-inside: avoid; }
+  .student-result-detail-panel table { width: 100% !important; font-size: 9pt !important; }
+  .student-result-detail-panel th,
+  .student-result-detail-panel td { color: #111 !important; background: #fff !important; }
   @page { size: A4 landscape; margin: 10mm; }
 }
