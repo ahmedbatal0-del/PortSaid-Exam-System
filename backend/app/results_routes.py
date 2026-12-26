@@ -843,8 +843,8 @@ def export_published_exam_results(
             (exam_id,),
         )
         eligible_count = cur.fetchone()["eligible_count"]
-        if enrolled_count == 0 or len(rows) != enrolled_count:
-            raise HTTPException(status_code=409, detail="Published results are incomplete for enrolled students")
+        if eligible_count == 0 or len(rows) != eligible_count:
+            raise HTTPException(status_code=409, detail="Published results are incomplete for eligible enrolled students")
 
         output = io.StringIO(newline="")
         writer = csv.writer(output)
