@@ -312,3 +312,38 @@ button:disabled{cursor:not-allowed}
 .workflow-event-content p{margin:4px 0 0;padding:8px 10px;border-radius:8px;background:var(--surface-muted,#f5f7f8);font-size:12px;line-height:1.7}
 .timeline-empty{color:var(--muted,#667788);font-size:13px}
 @media(max-width:520px){.workflow-timeline{padding:12px}.result-change-legend{align-items:flex-start;flex-direction:column}.workflow-event-list li{padding-bottom:16px}}
+
+
+/* Print only the selected student result details report. */
+@media print {
+  body * { visibility: hidden !important; }
+  .omr-quality-panel,
+  .omr-quality-panel * { visibility: visible !important; }
+  .omr-quality-panel {
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 12mm !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #111 !important;
+    overflow: visible !important;
+  }
+  .omr-quality-panel .results-actions,
+  .omr-quality-panel button,
+  .omr-quality-panel textarea,
+  .omr-quality-panel .quality-caveat { display: none !important; }
+  .omr-quality-panel .omr-quality-grid { break-inside: avoid; }
+  .omr-quality-panel .workflow-timeline,
+  .omr-quality-panel table { break-inside: auto; }
+  .omr-quality-panel tr,
+  .omr-quality-panel .workflow-event-list li { break-inside: avoid; }
+  .omr-quality-panel table { width: 100% !important; font-size: 9pt !important; }
+  .omr-quality-panel th,
+  .omr-quality-panel td { color: #111 !important; background: #fff !important; }
+  @page { size: A4 landscape; margin: 10mm; }
+}
