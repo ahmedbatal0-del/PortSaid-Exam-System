@@ -373,3 +373,29 @@ button:disabled{cursor:not-allowed}
   .student-result-detail-panel td { color: #111 !important; background: #fff !important; }
   @page { size: A4 landscape; margin: 10mm; }
 }
+
+
+/* General QR and barcode reader */
+.code-reader-results { margin-top: 24px; }
+.code-reader-item {
+  display: grid;
+  grid-template-columns: minmax(110px, 180px) minmax(0, 1fr);
+  gap: 8px 16px;
+  align-items: start;
+  padding: 14px 0;
+  border-top: 1px solid var(--border, #dbe5ec);
+}
+.code-reader-item code {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  direction: ltr;
+  text-align: left;
+  font-size: 0.95rem;
+}
+.code-reader-item small { grid-column: 2; color: var(--muted, #617487); }
+@media (max-width: 640px) {
+  .code-reader-item { grid-template-columns: 1fr; gap: 6px; }
+  .code-reader-item small { grid-column: 1; }
+}
