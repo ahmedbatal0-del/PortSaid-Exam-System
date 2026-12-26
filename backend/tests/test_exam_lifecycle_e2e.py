@@ -59,6 +59,11 @@ def test_complete_exam_lifecycle_through_api(lifecycle_database_url, monkeypatch
                VALUES (%s, %s, %s) RETURNING id""",
             (f"E2E-STU-{suffix[:12]}", "طالب اختبار شامل", faculty_id),
         ).fetchone()[0]
+        late_student_id = connection.execute(
+            """INSERT INTO students (student_code, full_name, faculty_id)
+               VALUES (%s, %s, %s) RETURNING id""",
+            (f"E2E-LATE-{suffix[:12]}", "طالب تسجيل متأخر", faculty_id),
+        ).fetchone()[0]
         connection.execute(
             """INSERT INTO users (username, password_hash, full_name, role)
                VALUES (%s, %s, %s, 'super_admin')""",
@@ -142,6 +147,18 @@ def test_complete_exam_lifecycle_through_api(lifecycle_database_url, monkeypatch
             json={"status": "closed"},
         )
         assert closed.status_code == 200, closed.text
+
+        # 2a. A documented late enrollment is allowed only after closure.
+        late_enrollment = client.post(
+            f"/api/v1/exams/{exam_id}/late-enrollments",
+            headers=preparer_headers,
+            json={
+                "student_id": str(late_student_id),
+                "reason": "Synthetic lifecycle test for manual grading access",
+            },
+        )
+        assert late_enrollment.status_code == 200, late_enrollment.text
+        assert late_enrollment.json()["purpose"] == "manual_grading_only"
 
         # 3. Prepare a weighted grade through the public grading API.
         graded = client.post(
@@ -233,3 +250,12 @@ def test_complete_exam_lifecycle_through_api(lifecycle_database_url, monkeypatch
     assert len({str(actor_id) for actor_id in result[3:]}) == 4
     assert exam_status == "published"
     assert "exam.results.published" in audit_actions
+
+    assert "exam.student.late_enrolled_for_manual_grading" in audit_actions
+    with psycopg.connect(lifecycle_database_url) as connection:
+        late_enrollment_row = connection.execute(
+            """SELECT status FROM exam_enrollments
+               WHERE exam_id = %s AND student_id = %s""",
+            (exam_id, late_student_id),
+        ).fetchone()
+    assert late_enrollment_row[0] == "enrolled"
