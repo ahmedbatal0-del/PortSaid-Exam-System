@@ -199,10 +199,6 @@ static void WiaErrorMessagesIdentifyPaperJam()
     Assert(message.Contains("انحشار ورق", StringComparison.Ordinal), "WIA paper-jam HRESULT must produce an actionable Arabic message.");
 }
 
-sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
-{
-    public void Report(T value) => report(value);
-}
 
 
 static void PreflightAcceptsValidPngAndJpeg()
@@ -275,4 +271,9 @@ static string CreateTempImage(string extension, byte[] bytes)
     var path = Path.Combine(Path.GetTempPath(), $"portsaid-preflight-{Guid.NewGuid():N}{extension}");
     File.WriteAllBytes(path, bytes);
     return path;
+}
+
+sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+{
+    public void Report(T value) => report(value);
 }
