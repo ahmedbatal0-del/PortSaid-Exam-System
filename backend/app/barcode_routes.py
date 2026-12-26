@@ -181,8 +181,35 @@ def resolve_decoded_code(
 @router.post("/codes/decode")
 async def decode_uploaded_codes(
     file: UploadFile = File(...),
+    exam_id: UUID | None = None,
     user=Depends(get_current_user),
 ):
+    if exam_id:
+        with get_db() as conn, conn.cursor() as cur:
+            cur.execute("SELECT faculty_id FROM exams WHERE id=%s", (exam_id,))
+            exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+
     content = await file.read(MAX_CODE_IMAGE_BYTES + 1)
     await file.close()
-    return decode_barcodes_from_image(content)
+    result = decode_barcodes_from_image(content)
+
+    # Audit metadata only: never persist decoded personal/student values.
+    audit_details = {
+        "exam_id": str(exam_id) if exam_id else None,
+        "status": result["status"],
+        "image_format": result.get("image_format"),
+        "symbol_count": result["count"],
+        "formats": sorted({item["format"] for item in result["items"]}),
+        "image_sha256": __import__("hashlib").sha256(content).hexdigest(),
+        "decoded_values_stored": False,
+    }
+    with get_db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+               VALUES (%s, 'barcode.decode', 'barcode_scan', NULL, %s)""",
+            (user["id"], __import__("psycopg").types.json.Jsonb(audit_details)),
+        )
+    return result
