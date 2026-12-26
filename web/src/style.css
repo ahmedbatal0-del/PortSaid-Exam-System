@@ -314,8 +314,30 @@ button:disabled{cursor:not-allowed}
 @media(max-width:520px){.workflow-timeline{padding:12px}.result-change-legend{align-items:flex-start;flex-direction:column}.workflow-event-list li{padding-bottom:16px}}
 
 
+.print-report-meta,.print-report-note { display:none; }
+
 /* Print only the selected student result details report. */
 @media print {
+  .student-result-detail-panel .print-report-meta {
+    display:flex !important;
+    flex-direction:column;
+    gap:3px;
+    margin:0 0 8mm;
+    padding-bottom:4mm;
+    border-bottom:1px solid #9aa7b2;
+    color:#111 !important;
+    font-size:9pt;
+  }
+  .student-result-detail-panel .print-report-meta strong { font-size:15pt; }
+  .student-result-detail-panel .print-report-note {
+    display:block !important;
+    margin:5mm 0;
+    padding:3mm;
+    border:1px solid #aab4bd;
+    color:#222 !important;
+    font-size:8pt;
+    line-height:1.6;
+  }
   body * { visibility: hidden !important; }
   .student-result-detail-panel,
   .student-result-detail-panel * { visibility: visible !important; }
