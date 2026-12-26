@@ -733,11 +733,12 @@ def publish_exam_results(
             if exam["status"] != "closed":
                 raise HTTPException(status_code=409, detail="Only closed exams can publish results")
             cur.execute(
-                """SELECT COUNT(*) AS enrolled_count
-                   FROM exam_enrollments WHERE exam_id=%s AND status='enrolled'""",
+                """SELECT COUNT(*) AS eligible_count
+                   FROM exam_enrollments
+                   WHERE exam_id=%s AND status IN ('enrolled', 'late_manual_grading')""",
                 (exam_id,),
             )
-            enrolled = cur.fetchone()["enrolled_count"]
+            eligible = cur.fetchone()["eligible_count"]
             cur.execute(
                 """SELECT COUNT(*) FILTER (WHERE ee.student_id IS NOT NULL) AS result_count,
                           COUNT(*) FILTER (
@@ -751,7 +752,7 @@ def publish_exam_results(
                    FROM exam_results r
                    LEFT JOIN exam_enrollments ee
                      ON ee.exam_id=r.exam_id AND ee.student_id=r.student_id
-                    AND ee.status='enrolled'
+                    AND ee.status IN ('enrolled', 'late_manual_grading')
                    WHERE r.exam_id=%s""",
                 (user["id"], exam_id),
             )
@@ -759,16 +760,16 @@ def publish_exam_results(
             if counts["approved_by_publisher"]:
                 raise HTTPException(status_code=403, detail="Publisher must be independent from the approver")
             if (
-                enrolled == 0
-                or counts["result_count"] != enrolled
-                or counts["approved_count"] != enrolled
+                eligible == 0
+                or counts["result_count"] != eligible
+                or counts["approved_count"] != eligible
                 or counts["unregistered_result_count"] != 0
             ):
                 raise HTTPException(
                     status_code=409,
                     detail={
                         "message": "Every enrolled student must have exactly one approved result before publication",
-                        "enrolled_count": enrolled,
+                        "eligible_count": eligible,
                         "result_count": counts["result_count"],
                         "approved_count": counts["approved_count"],
                         "not_approved_count": counts["not_approved_count"],
@@ -787,7 +788,7 @@ def publish_exam_results(
                    VALUES (%s,'exam.results.published','exam',%s,%s)""",
                 (user["id"], exam_id, Jsonb({
                     "published_count": counts["approved_count"],
-                    "enrolled_count": enrolled,
+                    "eligible_count": eligible,
                 })),
             )
         return {"exam_id": exam_id, "workflow_status": "published",
@@ -829,7 +830,7 @@ def export_published_exam_results(
                JOIN students s ON s.id=ee.student_id
                JOIN exam_results r
                  ON r.exam_id=ee.exam_id AND r.student_id=ee.student_id
-               WHERE ee.exam_id=%s AND ee.status='enrolled'
+               WHERE ee.exam_id=%s AND ee.status IN ('enrolled', 'late_manual_grading')
                  AND r.workflow_status='published' AND r.published_at IS NOT NULL
                ORDER BY s.student_code""",
             (exam_id,),
