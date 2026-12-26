@@ -117,6 +117,54 @@ def decode_barcodes_from_image(content: bytes) -> dict:
     }
 
 
+@router.get("/codes/history")
+def get_code_read_history(
+    exam_id: UUID | None = None,
+    limit: int = 30,
+    user=Depends(get_current_user),
+):
+    """Return the current operator's recent scan metadata, never decoded values."""
+    if limit < 1 or limit > 100:
+        raise HTTPException(status_code=422, detail="Limit must be between 1 and 100")
+    if exam_id:
+        with get_db() as conn, conn.cursor() as cur:
+            cur.execute("SELECT faculty_id FROM exams WHERE id=%s", (exam_id,))
+            exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+
+    with get_db() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT id, created_at, details
+               FROM audit_logs
+               WHERE actor_id=%s AND action='barcode.decode'
+                 AND (%s::text IS NULL OR details->>'exam_id'=%s)
+               ORDER BY created_at DESC
+               LIMIT %s""",
+            (user["id"], str(exam_id) if exam_id else None,
+             str(exam_id) if exam_id else None, limit),
+        )
+        rows = cur.fetchall()
+
+    return {
+        "count": len(rows),
+        "items": [
+            {
+                "id": row["id"],
+                "created_at": row["created_at"].isoformat(),
+                "status": row["details"].get("status"),
+                "image_format": row["details"].get("image_format"),
+                "symbol_count": row["details"].get("symbol_count", 0),
+                "formats": row["details"].get("formats", []),
+                "image_sha256": row["details"].get("image_sha256"),
+                "decoded_values_stored": False,
+            }
+            for row in rows
+        ],
+    }
+
+
 @router.get("/codes/resolve")
 def resolve_decoded_code(
     value: str,
