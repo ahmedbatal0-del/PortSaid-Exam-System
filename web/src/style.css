@@ -343,6 +343,10 @@ button:disabled{cursor:not-allowed}
   .student-result-detail-panel tr,
   .student-result-detail-panel .workflow-event-list li { break-inside: avoid; }
   .student-result-detail-panel table { width: 100% !important; font-size: 9pt !important; }
+  .student-result-detail-panel .table-wrap { width: 100% !important; max-width: none !important; overflow: visible !important; }
+  .student-result-detail-panel table { min-width: 0 !important; table-layout: fixed !important; }
+  .student-result-detail-panel th,
+  .student-result-detail-panel td { white-space: normal !important; overflow-wrap: anywhere !important; padding: 5px 4px !important; font-size: 7.5pt !important; }
   .student-result-detail-panel th,
   .student-result-detail-panel td { color: #111 !important; background: #fff !important; }
   @page { size: A4 landscape; margin: 10mm; }
