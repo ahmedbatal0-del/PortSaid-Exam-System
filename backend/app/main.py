@@ -67,7 +67,9 @@ def system_info():
 from .auth_routes import router as auth_router
 from .routes import router as academic_router
 from .results_routes import router as results_router
+from .barcode_routes import router as barcode_router
 
 app.include_router(auth_router)
 app.include_router(academic_router)
 app.include_router(results_router)
+app.include_router(barcode_router)
