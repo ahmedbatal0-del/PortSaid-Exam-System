@@ -5,6 +5,7 @@ student identity, authorize answer sheets, or consume secure answer-sheet tokens
 """
 import io
 import warnings
+from uuid import UUID
 
 import numpy as np
 import zxingcpp
@@ -117,7 +118,7 @@ def decode_barcodes_from_image(content: bytes) -> dict:
 @router.get("/codes/resolve")
 def resolve_decoded_code(
     value: str,
-    exam_id: str | None = None,
+    exam_id: UUID | None = None,
     user=Depends(get_current_user),
 ):
     """Look up an exact student code or exam seat number; never verifies identity."""
