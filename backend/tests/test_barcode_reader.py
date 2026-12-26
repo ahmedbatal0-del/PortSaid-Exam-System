@@ -1,5 +1,6 @@
 import io
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 import qrcode
@@ -227,3 +228,59 @@ def test_code_history_returns_metadata_only(monkeypatch):
     assert result["items"][0]["formats"] == ["QRCode"]
     assert result["items"][0]["decoded_values_stored"] is False
     assert "text" not in result["items"][0]
+
+
+def test_exam_seat_number_lookup_is_exam_scoped_and_not_identity_verification(monkeypatch):
+    candidate = {
+        "id": "00000000-0000-0000-0000-000000000002",
+        "student_code": "20260002",
+        "full_name": "طالب رقم اثنين",
+        "seat_number": "0123",
+    }
+    executed = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params):
+            executed.append((query, params))
+
+        def fetchone(self):
+            return {"faculty_id": "faculty-1"}
+
+        def fetchall(self):
+            return [candidate]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def cursor(self):
+            return FakeCursor()
+
+    scope_calls = []
+    monkeypatch.setattr(barcode_routes, "get_db", lambda: FakeConnection())
+    monkeypatch.setattr(
+        barcode_routes,
+        "enforce_faculty_scope",
+        lambda user, faculty_id: scope_calls.append((user["id"], faculty_id)),
+    )
+
+    result = barcode_routes.resolve_decoded_code(
+        value="0123",
+        exam_id=UUID("00000000-0000-0000-0000-000000000010"),
+        user={"id": "operator-1", "role": "faculty_admin"},
+    )
+
+    assert result["match_status"] == "matched"
+    assert result["candidates"][0]["seat_number"] == "0123"
+    assert result["identity_verified"] is False
+    assert scope_calls == [("operator-1", "faculty-1")]
+    assert executed[1][1][1:3] == ("0123", "0123")
