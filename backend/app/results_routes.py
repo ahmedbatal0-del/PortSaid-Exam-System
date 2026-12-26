@@ -345,6 +345,7 @@ def get_exam_result(
                WHERE al.entity_type='exam_result' AND al.entity_id=%s
                  AND al.action IN (
                    'exam_result.omr_prepared',
+                   'exam_result.manually_graded',
                    'exam_result.reviewed',
                    'exam_result.approved'
                  )
@@ -354,7 +355,8 @@ def get_exam_result(
         audit_events = cur.fetchall()
 
     event_labels = {
-        "exam_result.omr_prepared": "إعداد النتيجة",
+        "exam_result.omr_prepared": "إعداد نتيجة OMR",
+        "exam_result.manually_graded": "إعداد وتصحيح يدوي",
         "exam_result.reviewed": "المراجعة المستقلة",
         "exam_result.approved": "الاعتماد الإداري",
     }
