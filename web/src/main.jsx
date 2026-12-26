@@ -739,7 +739,10 @@ function App() {
           {selectedResult && <section className="omr-quality-panel">
             <div className="panel-head">
               <div><h3>تفاصيل نتيجة الطالب</h3><p>{selectedResult.student_code} · {selectedResult.student_name}</p></div>
-              <button className="text-button" onClick={()=>setSelectedResult(null)}>إغلاق التفاصيل</button>
+              <div className="row-actions results-actions">
+                <button className="text-button" onClick={()=>window.print()}>طباعة تقرير التفاصيل</button>
+                <button className="text-button" onClick={()=>setSelectedResult(null)}>إغلاق التفاصيل</button>
+              </div>
             </div>
             <div className="omr-quality-grid">
               <div className="quality-metric"><small>الدرجة</small><strong>{selectedResult.score} / {selectedResult.max_score}</strong></div>
