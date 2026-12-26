@@ -159,6 +159,14 @@ def test_complete_exam_lifecycle_through_api(lifecycle_database_url, monkeypatch
         )
         assert late_enrollment.status_code == 200, late_enrollment.text
         assert late_enrollment.json()["purpose"] == "manual_grading_only"
+        assert late_enrollment.json()["enrollment_status"] == "late_manual_grading"
+        with psycopg.connect(lifecycle_database_url) as connection:
+            late_status = connection.execute(
+                """SELECT status FROM exam_enrollments
+                   WHERE exam_id = %s AND student_id = %s""",
+                (exam_id, late_student_id),
+            ).fetchone()[0]
+        assert late_status == "late_manual_grading"
 
         # 3. Prepare a weighted grade through the public grading API.
         graded = client.post(
