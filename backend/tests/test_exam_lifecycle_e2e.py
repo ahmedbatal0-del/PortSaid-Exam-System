@@ -179,31 +179,43 @@ def test_complete_exam_lifecycle_through_api(lifecycle_database_url, monkeypatch
         assert Decimal(str(graded.json()["score"])) == Decimal("6")
         assert Decimal(str(graded.json()["max_score"])) == Decimal("10")
 
+        late_graded = client.post(
+            f"/api/v1/exams/{exam_id}/manual-grades",
+            headers=preparer_headers,
+            json={"student_id": str(late_student_id), "answers": {"1": "A", "2": "D"}},
+        )
+        assert late_graded.status_code == 201, late_graded.text
+        late_result_id = late_graded.json()["result_id"]
+        assert Decimal(str(late_graded.json()["score"])) == Decimal("6")
+
+        result_ids = [result_id, late_result_id]
         draft_results = client.get(
             f"/api/v1/exams/{exam_id}/results?status=draft",
             headers=preparer_headers,
         )
         assert draft_results.status_code == 200, draft_results.text
-        assert len(draft_results.json()["items"]) == 1
+        assert len(draft_results.json()["items"]) == 2
 
-        # 4. Independent review, approval, and publication.
+        # 4. Independent review, approval, and publication for both enrollment types.
         reviewer_headers = _login(client, usernames["reviewer"], passwords["reviewer"])
-        reviewed = client.post(
-            f"/api/v1/exam-results/{result_id}/review",
-            headers=reviewer_headers,
-            json={"note": "Synthetic end-to-end independent review"},
-        )
-        assert reviewed.status_code == 200, reviewed.text
-        assert reviewed.json()["workflow_status"] == "reviewed"
+        for current_result_id in result_ids:
+            reviewed = client.post(
+                f"/api/v1/exam-results/{current_result_id}/review",
+                headers=reviewer_headers,
+                json={"note": "Synthetic end-to-end independent review"},
+            )
+            assert reviewed.status_code == 200, reviewed.text
+            assert reviewed.json()["workflow_status"] == "reviewed"
 
         approver_headers = _login(client, usernames["approver"], passwords["approver"])
-        approved = client.post(
-            f"/api/v1/exam-results/{result_id}/approve",
-            headers=approver_headers,
-            json={"note": "Synthetic end-to-end independent approval"},
-        )
-        assert approved.status_code == 200, approved.text
-        assert approved.json()["workflow_status"] == "approved"
+        for current_result_id in result_ids:
+            approved = client.post(
+                f"/api/v1/exam-results/{current_result_id}/approve",
+                headers=approver_headers,
+                json={"note": "Synthetic end-to-end independent approval"},
+            )
+            assert approved.status_code == 200, approved.text
+            assert approved.json()["workflow_status"] == "approved"
 
         publisher_headers = _login(client, usernames["publisher"], passwords["publisher"])
         published = client.post(
@@ -212,7 +224,7 @@ def test_complete_exam_lifecycle_through_api(lifecycle_database_url, monkeypatch
         )
         assert published.status_code == 200, published.text
         assert published.json()["workflow_status"] == "published"
-        assert published.json()["published_count"] == 1
+        assert published.json()["published_count"] == 2
 
         # 5. Verify the published result and download the official CSV export.
         published_results = client.get(
@@ -220,7 +232,7 @@ def test_complete_exam_lifecycle_through_api(lifecycle_database_url, monkeypatch
             headers=publisher_headers,
         )
         assert published_results.status_code == 200, published_results.text
-        assert len(published_results.json()["items"]) == 1
+        assert len(published_results.json()["items"]) == 2
 
         exported = client.get(
             f"/api/v1/exams/{exam_id}/results/export.csv",
@@ -230,6 +242,7 @@ def test_complete_exam_lifecycle_through_api(lifecycle_database_url, monkeypatch
         assert exported.content.startswith(b"\xef\xbb\xbf")
         csv_text = exported.content.decode("utf-8-sig")
         assert "طالب اختبار شامل" in csv_text
+        assert "طالب تسجيل متأخر" in csv_text
         assert "6.00" in csv_text
 
     # Confirm independent actors and final persisted state, not only API responses.
@@ -266,4 +279,4 @@ def test_complete_exam_lifecycle_through_api(lifecycle_database_url, monkeypatch
                WHERE exam_id = %s AND student_id = %s""",
             (exam_id, late_student_id),
         ).fetchone()
-    assert late_enrollment_row[0] == "enrolled"
+    assert late_enrollment_row[0] == "late_manual_grading"
