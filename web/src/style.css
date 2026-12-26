@@ -430,3 +430,12 @@ button:disabled{cursor:not-allowed}
 @media (max-width: 640px) {
   .code-history-row { grid-template-columns: 1fr; gap: 4px; }
 }
+
+
+/* Live QR/barcode camera reader */
+.live-code-camera{display:grid;gap:12px;margin:18px 0;padding:16px;border:1px solid var(--line,#d8e3eb);border-radius:14px;background:var(--surface,#f8fbfd)}
+.scanner-camera-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.scanner-camera-preview{display:block;width:100%;max-width:620px;max-height:420px;min-height:180px;object-fit:contain;background:#10283a;border-radius:12px;aspect-ratio:4/3}
+.scanner-camera-preview:not([src]){visibility:hidden}
+.live-code-camera small{color:var(--muted,#617487);line-height:1.7}
+@media(max-width:640px){.live-code-camera{padding:12px}.scanner-camera-preview{min-height:150px;max-height:320px}}
