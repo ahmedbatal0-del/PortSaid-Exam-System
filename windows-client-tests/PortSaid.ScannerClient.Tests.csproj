@@ -11,5 +11,6 @@
     <Compile Include="../windows-client/WiaBmpFileValidation.cs" Link="WiaBmpFileValidation.cs" />
     <Compile Include="../windows-client/WiaProgressReporter.cs" Link="WiaProgressReporter.cs" />
     <Compile Include="../windows-client/WiaErrorMessages.cs" Link="WiaErrorMessages.cs" />
+    <Compile Include="../windows-client/ScanBatchPreflight.cs" Link="ScanBatchPreflight.cs" />
   </ItemGroup>
 </Project>
