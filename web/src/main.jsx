@@ -751,12 +751,14 @@ function App() {
               <span className="change-badge">إجابة تغيرت بعد المراجعة</span>
               <span className="unchanged-badge">تمت مراجعتها دون تغيير</span>
             </div>
-            <DataTable headers={['السؤال','قراءة OMR','إجابة المراجع','الإجابة المحتسبة','الإجابة النموذجية','صحيح؟','الدرجة','حالة التغيير']} rows={(selectedResult.answers || []).map(answer=>[
+            <DataTable headers={['السؤال','قراءة OMR','إجابة المراجع','الإجابة المحتسبة','الإجابة النموذجية','صحيح؟','الدرجة','ثقة قراءة OMR','حالة المراجعة','حالة التغيير']} rows={(selectedResult.answers || []).map(answer=>[
               answer.question_number, answer.detected_answer || 'فارغ',
               answer.reviewed_at ? (answer.reviewed_answer || 'فارغ') : 'لم تتم مراجعة الإجابة',
               answer.answer === '' || answer.answer === null ? 'فارغ' : (answer.answer || '—'),
               answer.correct_answer || '—', answer.is_correct ? 'نعم' : 'لا',
               `${answer.marks_awarded ?? 0} / ${answer.max_marks ?? 0}`,
+              answer.confidence == null ? 'غير متاحة' : `${(Number(answer.confidence) * 100).toFixed(1)}%`,
+              answer.is_ambiguous ? <span className="change-badge">تحتاج مراجعة</span> : (answer.reviewed_at ? <span className="unchanged-badge">تمت المراجعة</span> : 'لا توجد إشارة غموض'),
               answer.answer_changed ? <span className="change-badge">تغيرت</span> : (answer.reviewed_at ? <span className="unchanged-badge">دون تغيير</span> : '—')
             ])}/>
             <div className="workflow-timeline">
