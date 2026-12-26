@@ -808,7 +808,7 @@ function App() {
         {active === 'faculties' && <section className="panel"><div className="panel-head"><div><h3>إدارة الكليات</h3><p>إضافة الكليات وعرض المسجل منها</p></div></div><form className="form-grid" onSubmit={addFaculty}><Field label="كود الكلية"><input required value={facultyCode} onChange={e=>setFacultyCode(e.target.value)} placeholder="مثال: FOS"/></Field><Field label="اسم الكلية"><input required value={facultyName} onChange={e=>setFacultyName(e.target.value)} placeholder="اسم الكلية"/></Field><button className="primary">إضافة كلية</button></form><DataTable headers={['الكود','اسم الكلية','الحالة']} rows={faculties.map(f=>[f.code,f.name_ar,f.is_active?'نشطة':'موقوفة'])}/></section>}
         {active === 'students' && <section className="panel"><div className="panel-head"><div><h3>إدارة الطلاب</h3><p>تسجيل طالب جديد واستيراد ملف CSV</p></div></div><form className="form-grid" onSubmit={addStudent}><Field label="الرقم الجامعي"><input required value={studentCode} onChange={e=>setStudentCode(e.target.value)}/></Field><Field label="اسم الطالب"><input required value={studentName} onChange={e=>setStudentName(e.target.value)}/></Field><Field label="الكلية"><select required value={studentFaculty} onChange={e=>setStudentFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><button className="primary">تسجيل الطالب</button></form><form className="form-grid" onSubmit={importStudents}><Field label="كلية السجلات"><select required value={studentImportFaculty} onChange={e=>setStudentImportFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><Field label="ملف CSV"><input required type="file" accept=".csv,text/csv" onChange={e=>setStudentImportFile(e.target.files?.[0] || null)}/></Field><div className="field"><span>الأعمدة المطلوبة</span><small dir="ltr">student_code,full_name,academic_year (optional)</small></div><button className="primary">استيراد الطلاب</button></form><div className="student-directory-tools"><label className="search-field"><Search size={17}/><input type="search" value={studentQuery} onChange={e=>setStudentQuery(e.target.value)} placeholder="ابحث بالاسم أو الرقم الجامعي..." aria-label="البحث في سجل الطلاب"/></label><span className="directory-count">عرض {students.filter(s=>`${s.student_code || ''} ${s.full_name || ''}`.toLocaleLowerCase('ar').includes(studentQuery.trim().toLocaleLowerCase('ar'))).length} من {students.length} طالب</span></div><DataTable headers={['الرقم الجامعي','اسم الطالب','الكلية']} rows={students.filter(s=>`${s.student_code || ''} ${s.full_name || ''}`.toLocaleLowerCase('ar').includes(studentQuery.trim().toLocaleLowerCase('ar'))).map(s=>[s.student_code,s.full_name,faculties.find(f=>f.id===s.faculty_id)?.name_ar || '—'])}/></section>}
         {active === 'seat-assignments' && <section className="panel"><div className="panel-head"><div><h3>ربط أرقام الجلوس بسجلات الطلاب</h3><p>توزيع رقم جلوس مستقل لكل طالب داخل كل امتحان، بالاعتماد على الرقم الجامعي المسجل.</p></div></div><div className="security-note"><ShieldCheck size={20}/><div><b>ضابط سلامة الهوية</b><p>لا يتم ربط ورقة الطالب تلقائيًا لمجرد قراءة رقم الجلوس. يجب أن يكون الطالب مسجلًا في الامتحان، وتُستخدم المطابقة كقرينة تحتاج تحققًا قبل اعتماد هوية الورقة. يظل رمز QR المعتمد هو مرجع هوية الورقة الحالي.</p></div></div><form className="form-grid" onSubmit={importSeatAssignments}><Field label="الامتحان"><select required value={seatMapExam} onChange={e=>setSeatMapExam(e.target.value)}><option value="">اختر امتحانًا معتمدًا أو مفتوحًا</option>{exams.filter(exam=>['approved','open'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.course_name}</option>)}</select></Field><Field label="ملف CSV لتوزيع أرقام الجلوس"><input required type="file" accept=".csv,text/csv" onChange={e=>setSeatMapFile(e.target.files?.[0] || null)}/></Field><div className="field"><span>صيغة الملف المطلوبة</span><small dir="ltr">seat_number,student_code</small><small>مثال: 0123,20260001</small></div><button className="primary" disabled={seatMapBusy || !seatMapExam || !seatMapFile}>{seatMapBusy ? 'جارٍ ربط أرقام الجلوس...' : 'استيراد وربط الأرقام'}</button></form><div className="panel-head"><div><h3>كشف توزيع أرقام الجلوس</h3><p>{seatAssignmentsLoading?'جارٍ تحميل التوزيع...':`عدد الطلاب المرتبطين: ${seatAssignments.length}`}</p></div></div><DataTable headers={['رقم الجلوس','الرقم الجامعي','اسم الطالب','تاريخ الربط']} rows={seatAssignments.map(item=>[item.seat_number,item.student_code,item.full_name,item.assigned_at ? new Date(item.assigned_at).toLocaleDateString('ar-EG') : '—'])}/></section>}
-        {active === 'code-reader' && <section className="panel"><div className="panel-head"><div><h3>قارئ QR والباركود</h3><p>قراءة الرموز من صورة ماسح مكتبي أو كاميرا الهاتف.</p></div></div><div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه سلامة الهوية</b><p>النص المقروء بيانات غير موثوقة؛ لا يعتمد هوية الطالب ولا يحل محل QR الأمني المخصص لورقة الإجابة.</p></div></div><div className="field"><span>الامتحان (اختياري لمطابقة رقم الجلوس)</span><select value={codeResolveExam} onChange={e=>{setCodeResolveExam(e.target.value);setCodeResolveResults({});}}><option value="">بحث بالرقم الجامعي فقط</option>{exams.map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.course_name}</option>)}</select></div><form className="form-grid" onSubmit={decodeCodes}><Field label="صورة الرمز"><input required type="file" accept="image/jpeg,image/png,image/tiff" capture="environment" onChange={e=>{setCodeImage(e.target.files?.[0] || null);setCodeReadResult(null);}}/></Field><div className="field"><span>الصيغ المدعومة</span><small>JPEG · PNG · TIFF (صفحة واحدة)</small><small>QR Code · Code 128/39 · EAN/UPC · Data Matrix · PDF417 · Aztec وغيرها مما يدعمه محرك ZXing.</small></div><button className="primary" disabled={codeReadBusy || !codeImage}>{codeReadBusy ? 'جارٍ تحليل الصورة...' : 'قراءة الرموز'}</button></form>{codeReadResult && <div className="code-reader-results"><div className="panel-head"><div><h3>نتيجة القراءة</h3><p>عدد الرموز: {codeReadResult.count} · حالة الصورة: {codeReadResult.status === 'decoded' ? 'تمت القراءة' : 'لم يُعثر على رمز'}</p></div></div>{codeReadResult.items.map((item,index)=><article className="code-reader-item" key={`${item.format}-${index}`}><b>{item.format}</b><code dir="auto">{item.text}</code><small>{item.position ? 'تم تحديد موضع الرمز في الصورة' : 'موضع الرمز غير متاح'}</small><button type="button" className="text-button" onClick={()=>resolveDecodedCode(item.text,index)}>مطابقة مع سجل الطلاب</button></article>)}<div className="code-history"><div className="panel-head"><div><h3>سجل عمليات القراءة</h3><p>آخر العمليات التي نفذتها، دون حفظ محتوى الأكواد المقروءة.</p></div><button type="button" className="text-button" onClick={loadCodeHistory}>تحديث السجل</button></div>{codeHistory.length ? codeHistory.map(entry=><div className="code-history-row" key={entry.id}><b>{new Date(entry.created_at).toLocaleString('ar-EG')}</b><span>{entry.symbol_count} رمز · {entry.formats.join('، ') || 'لا توجد رموز'}</span><small>{entry.status === 'decoded' ? 'تمت القراءة' : 'لم يُعثر على رمز'} · {entry.image_format || '—'}</small></div>) : <small>لا توجد عمليات قراءة مسجلة بعد. سيظهر السجل بعد أول عملية ناجحة في قراءة الصورة.</small>}</div>{codeReadResult.items.map((item,index)=>codeResolveResults[index] && <div className="code-reader-match" key={`match-${index}`}><b>{codeResolveResults[index].match_status === 'matched' ? 'تم العثور على سجل مطابق' : codeResolveResults[index].match_status === 'ambiguous' ? 'توجد أكثر من مطابقة' : 'لا يوجد سجل مطابق'}</b>{codeResolveResults[index].candidates.map(candidate=><p key={candidate.id}>{candidate.full_name} · {candidate.student_code}{candidate.seat_number ? ` · رقم الجلوس ${candidate.seat_number}` : ''}</p>)}<small>{codeResolveResults[index].notice}</small></div>)}<small>{codeReadResult.notice}</small></div>}</section>}
+        {active === 'code-reader' && <section className="panel"><LiveCodeCamera onDetected={(items)=>{setCodeReadResult({status:items.length?'decoded':'no_code_found',count:items.length,items,notice:'تمت القراءة محليًا من كاميرا الجهاز. محتوى الرمز غير موثوق ولا يثبت هوية الطالب.'});setCodeResolveResults({});}} /><div className="panel-head"><div><h3>قارئ QR والباركود</h3><p>قراءة الرموز من صورة ماسح مكتبي أو كاميرا الهاتف.</p></div></div><div className="security-note"><ShieldCheck size={20}/><div><b>تنبيه سلامة الهوية</b><p>النص المقروء بيانات غير موثوقة؛ لا يعتمد هوية الطالب ولا يحل محل QR الأمني المخصص لورقة الإجابة.</p></div></div><div className="field"><span>الامتحان (اختياري لمطابقة رقم الجلوس)</span><select value={codeResolveExam} onChange={e=>{setCodeResolveExam(e.target.value);setCodeResolveResults({});}}><option value="">بحث بالرقم الجامعي فقط</option>{exams.map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.course_name}</option>)}</select></div><form className="form-grid" onSubmit={decodeCodes}><Field label="صورة الرمز"><input required type="file" accept="image/jpeg,image/png,image/tiff" capture="environment" onChange={e=>{setCodeImage(e.target.files?.[0] || null);setCodeReadResult(null);}}/></Field><div className="field"><span>الصيغ المدعومة</span><small>JPEG · PNG · TIFF (صفحة واحدة)</small><small>QR Code · Code 128/39 · EAN/UPC · Data Matrix · PDF417 · Aztec وغيرها مما يدعمه محرك ZXing.</small></div><button className="primary" disabled={codeReadBusy || !codeImage}>{codeReadBusy ? 'جارٍ تحليل الصورة...' : 'قراءة الرموز'}</button></form>{codeReadResult && <div className="code-reader-results"><div className="panel-head"><div><h3>نتيجة القراءة</h3><p>عدد الرموز: {codeReadResult.count} · حالة الصورة: {codeReadResult.status === 'decoded' ? 'تمت القراءة' : 'لم يُعثر على رمز'}</p></div></div>{codeReadResult.items.map((item,index)=><article className="code-reader-item" key={`${item.format}-${index}`}><b>{item.format}</b><code dir="auto">{item.text}</code><small>{item.position ? 'تم تحديد موضع الرمز في الصورة' : 'موضع الرمز غير متاح'}</small><button type="button" className="text-button" onClick={()=>resolveDecodedCode(item.text,index)}>مطابقة مع سجل الطلاب</button></article>)}<div className="code-history"><div className="panel-head"><div><h3>سجل عمليات القراءة</h3><p>آخر العمليات التي نفذتها، دون حفظ محتوى الأكواد المقروءة.</p></div><button type="button" className="text-button" onClick={loadCodeHistory}>تحديث السجل</button></div>{codeHistory.length ? codeHistory.map(entry=><div className="code-history-row" key={entry.id}><b>{new Date(entry.created_at).toLocaleString('ar-EG')}</b><span>{entry.symbol_count} رمز · {entry.formats.join('، ') || 'لا توجد رموز'}</span><small>{entry.status === 'decoded' ? 'تمت القراءة' : 'لم يُعثر على رمز'} · {entry.image_format || '—'}</small></div>) : <small>لا توجد عمليات قراءة مسجلة بعد. سيظهر السجل بعد أول عملية ناجحة في قراءة الصورة.</small>}</div>{codeReadResult.items.map((item,index)=>codeResolveResults[index] && <div className="code-reader-match" key={`match-${index}`}><b>{codeResolveResults[index].match_status === 'matched' ? 'تم العثور على سجل مطابق' : codeResolveResults[index].match_status === 'ambiguous' ? 'توجد أكثر من مطابقة' : 'لا يوجد سجل مطابق'}</b>{codeResolveResults[index].candidates.map(candidate=><p key={candidate.id}>{candidate.full_name} · {candidate.student_code}{candidate.seat_number ? ` · رقم الجلوس ${candidate.seat_number}` : ''}</p>)}<small>{codeResolveResults[index].notice}</small></div>)}<small>{codeReadResult.notice}</small></div>}</section>}
         {active === 'exams' && <section className="panel"><div className="panel-head"><div><h3>إدارة الامتحانات</h3><p>إنشاء المسودات وتجهيز المفتاح ومتابعة الحالة</p></div></div><form className="form-grid" onSubmit={addExam}><Field label="اسم الامتحان"><input required value={examTitle} onChange={e=>setExamTitle(e.target.value)}/></Field><Field label="المقرر"><input required value={examCourse} onChange={e=>setExamCourse(e.target.value)}/></Field><Field label="الكلية"><select required value={examFaculty} onChange={e=>setExamFaculty(e.target.value)}><option value="">اختر الكلية</option>{faculties.map(f=><option key={f.id} value={f.id}>{f.name_ar}</option>)}</select></Field><Field label="تاريخ الامتحان"><input required type="date" value={examDate} onChange={e=>setExamDate(e.target.value)}/></Field><Field label="عدد الأسئلة"><input type="number" min="1" max="500" required value={examQuestions} onChange={e=>setExamQuestions(e.target.value)}/></Field><Field label="الدرجة النهائية"><input type="number" min="1" required value={examMarks} onChange={e=>setExamMarks(e.target.value)}/></Field><button className="primary">إنشاء مسودة امتحان</button></form><ExamTable exams={exams}/><form className="form-grid answer-key-form" onSubmit={saveAnswerKey}><Field label="مسودة الامتحان"><select required value={answerKeyExam} onChange={e=>loadAnswerKey(e.target.value)}><option value="">اختر مسودة</option>{exams.filter(exam=>exam.status==='draft').map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title}</option>)}</select></Field><Field label="مفتاح الإجابة (JSON: رقم السؤال ثم الإجابة)"><textarea required rows="7" dir="ltr" value={answerKeyText} onChange={e=>setAnswerKeyText(e.target.value)} placeholder={'{\n  \"1\": \"A\",\n  \"2\": \"B\"\n}'}/></Field><Field label="درجة كل سؤال (يجب أن يساوي المجموع الدرجة النهائية)"><textarea required rows="7" dir="ltr" value={questionMarksText} onChange={e=>setQuestionMarksText(e.target.value)} placeholder={'{\n  \"1\": 5,\n  \"2\": 5\n}'}/></Field><button className="primary" disabled={!answerKeyExam}>حفظ المفتاح والأوزان</button></form><form className="form-grid" onSubmit={advanceExamStatus}><Field label="تغيير حالة الامتحان"><select required value={statusExam} onChange={e=>setStatusExam(e.target.value)}><option value="">اختر الامتحان</option>{exams.filter(exam=>['draft','approved','open'].includes(exam.status)).map(exam=><option key={exam.id} value={exam.id}>{exam.exam_title} · {exam.status}</option>)}</select></Field><button className="primary" disabled={!statusExam}>تأكيد الانتقال للحالة التالية</button></form></section>}
         {active === 'reports' && <section className="panel"><div className="panel-head"><div><h3>التصحيح اليدوي</h3><p>إدخال الإجابات بعد إغلاق الامتحان؛ الخاطئة والفارغة بصفر</p></div></div>
           <section className="security-note"><ShieldCheck size={20}/><div><b>التسجيل الإداري المتأخر</b><p>يُستخدم فقط عند الحاجة لتصحيح يدوي لطلاب لم يُسجلوا قبل إغلاق الامتحان. يتطلب صلاحية إدارية وسببًا موثقًا، ولا يعيد فتح الامتحان أو يغيّر مفتاح الإجابة.</p></div></section>
@@ -1152,6 +1152,92 @@ function App() {
         <footer>جامعة بورسعيد · نظام التصحيح الإلكتروني الذكي <span>نسخة التطوير 0.1</span></footer>
       </div>
     </main>
+  </div>;
+}
+
+
+function LiveCodeCamera({onDetected}) {
+  const [cameraState,setCameraState] = useState('idle');
+  const [cameraMessage,setCameraMessage] = useState('');
+  const videoRef = React.useRef(null);
+  const streamRef = React.useRef(null);
+  const frameRef = React.useRef(0);
+  const detectorRef = React.useRef(null);
+  const stoppedRef = React.useRef(false);
+
+  function stopCamera() {
+    stoppedRef.current = true;
+    if (frameRef.current) cancelAnimationFrame(frameRef.current);
+    if (streamRef.current) streamRef.current.getTracks().forEach(track=>track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraState('idle');
+  }
+
+  async function startCamera() {
+    setCameraMessage('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraMessage('المتصفح لا يتيح الكاميرا. افتح الموقع عبر HTTPS أو استخدم رفع صورة.');
+      return;
+    }
+    if (!('BarcodeDetector' in window)) {
+      setCameraMessage('ميزة القراءة المباشرة غير مدعومة في هذا المتصفح حاليًا. استخدم التقاط صورة من الهاتف أو رفع صورة.');
+      return;
+    }
+    try {
+      const supported = await window.BarcodeDetector.getSupportedFormats();
+      const formats = ['qr_code','code_128','code_39','ean_13','ean_8','upc_a','upc_e','data_matrix','pdf417','aztec','codabar','itf'].filter(format=>supported.includes(format));
+      if (!formats.length) throw new Error('لا توجد صيغ باركود مدعومة في المتصفح.');
+      detectorRef.current = new window.BarcodeDetector({formats});
+      const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+      streamRef.current = stream;
+      stoppedRef.current = false;
+      setCameraState('running');
+      if (!videoRef.current) throw new Error('تعذر تهيئة نافذة الكاميرا.');
+      videoRef.current.srcObject = stream;
+      await videoRef.current.play();
+      const scanFrame = async () => {
+        if (stoppedRef.current || !videoRef.current || !detectorRef.current) return;
+        try {
+          if (videoRef.current.readyState >= 2) {
+            const codes = await detectorRef.current.detect(videoRef.current);
+            if (codes.length) {
+              const items = codes.slice(0,20).map(code=>({
+                format:String(code.format || 'UNKNOWN').toUpperCase(),
+                text:code.rawValue || '',
+                position:code.boundingBox ? {x:Math.round(code.boundingBox.x),y:Math.round(code.boundingBox.y),width:Math.round(code.boundingBox.width),height:Math.round(code.boundingBox.height)} : null
+              })).filter(item=>item.text);
+              if (items.length) {
+                stopCamera();
+                onDetected(items);
+                return;
+              }
+            }
+          }
+        } catch (error) {
+          setCameraMessage('حدث خطأ أثناء تحليل إطار الكاميرا. يمكنك استخدام رفع صورة بدلًا من ذلك.');
+          stopCamera();
+          return;
+        }
+        frameRef.current = requestAnimationFrame(scanFrame);
+      };
+      frameRef.current = requestAnimationFrame(scanFrame);
+    } catch (error) {
+      stopCamera();
+      setCameraMessage(error?.message || 'تعذر تشغيل الكاميرا. تحقق من صلاحية الوصول.');
+    }
+  }
+
+  useEffect(()=>()=>stopCamera(),[]);
+  return <div className="live-code-camera">
+    <div className="panel-head"><div><h3>المسح المباشر بكاميرا الهاتف</h3><p>تُحلل الإطارات داخل المتصفح دون رفع الفيديو إلى الخادم.</p></div></div>
+    <div className="scanner-camera-actions">
+      {cameraState==='running' ? <button type="button" className="text-button" onClick={stopCamera}>إيقاف الكاميرا</button> : <button type="button" className="primary" onClick={startCamera}>تشغيل الكاميرا الخلفية</button>}
+      {cameraState==='running' && <span className="tag">الكاميرا تعمل · وجّه الرمز داخل الإطار</span>}
+    </div>
+    <video ref={videoRef} className="scanner-camera-preview" playsInline muted aria-label="معاينة كاميرا قراءة الباركود"/>
+    {cameraMessage && <p className="form-notice" role="status">{cameraMessage}</p>}
+    <small>يتطلب HTTPS وموافقة المستخدم. يعتمد المسح المباشر على دعم BarcodeDetector في المتصفح؛ عند عدم دعمه استخدم التقاط صورة أو رفع ملف.</small>
   </div>;
 }
 
