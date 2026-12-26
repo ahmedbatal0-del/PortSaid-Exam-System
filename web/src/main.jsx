@@ -744,21 +744,21 @@ function App() {
             <div className="omr-quality-grid">
               <div className="quality-metric"><small>الدرجة</small><strong>{selectedResult.score} / {selectedResult.max_score}</strong></div>
               <div className="quality-metric"><small>الحالة</small><strong>{workflowStatusLabel(selectedResult.workflow_status)}</strong></div>
-              <div className="quality-metric"><small>الأسئلة التي تغيرت</small><strong>{(selectedResult.answers || []).filter(answer=>answer.answer_changed).length}</strong></div>
+              <div className="quality-metric"><small>الإجابات المتغيرة</small><strong>{(selectedResult.answers || []).filter(answer=>answer.answer_changed).length} ({(selectedResult.answers || []).length ? (((selectedResult.answers || []).filter(answer=>answer.answer_changed).length / (selectedResult.answers || []).length) * 100).toFixed(1) : "0.0"}%)</strong></div>
               <div className="quality-metric"><small>المراجعة والاعتماد</small><strong>{selectedResult.reviewed_by && selectedResult.approved_by ? 'مكتملان' : 'غير مكتمل'}</strong></div>
             </div>
             <div className="result-change-legend">
               <span className="change-badge">إجابة تغيرت بعد المراجعة</span>
               <span className="unchanged-badge">تمت مراجعتها دون تغيير</span>
             </div>
-            <DataTable headers={['السؤال','قراءة OMR','إجابة المراجع','الإجابة المحتسبة','الإجابة النموذجية','صحيح؟','الدرجة','ثقة قراءة OMR','حالة المراجعة','حالة التغيير']} rows={(selectedResult.answers || []).map(answer=>[
+            <DataTable headers={['السؤال','قراءة OMR','إجابة المراجع','الإجابة المحتسبة','الإجابة النموذجية','صحيح؟','الدرجة','مؤشر الفارق الاسترشادي','حالة المراجعة','حالة التغيير']} rows={(selectedResult.answers || []).map(answer=>[
               answer.question_number, answer.detected_answer || 'فارغ',
               answer.reviewed_at ? (answer.reviewed_answer || 'فارغ') : 'لم تتم مراجعة الإجابة',
               answer.answer === '' || answer.answer === null ? 'فارغ' : (answer.answer || '—'),
               answer.correct_answer || '—', answer.is_correct ? 'نعم' : 'لا',
               `${answer.marks_awarded ?? 0} / ${answer.max_marks ?? 0}`,
-              answer.confidence == null ? 'غير متاحة' : `${(Number(answer.confidence) * 100).toFixed(1)}%`,
-              answer.is_ambiguous ? <span className="change-badge">تحتاج مراجعة</span> : (answer.reviewed_at ? <span className="unchanged-badge">تمت المراجعة</span> : 'لا توجد إشارة غموض'),
+              answer.confidence == null ? 'غير متاح' : `${(Number(answer.confidence) * 100).toFixed(1)}%`,
+              answer.reviewed_at ? <span className="unchanged-badge">تمت المراجعة</span> : (answer.is_ambiguous ? <span className="change-badge">تحتاج مراجعة</span> : 'لا توجد إشارة غموض'),
               answer.answer_changed ? <span className="change-badge">تغيرت</span> : (answer.reviewed_at ? <span className="unchanged-badge">دون تغيير</span> : '—')
             ])}/>
             <div className="workflow-timeline">
