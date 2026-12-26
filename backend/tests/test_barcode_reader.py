@@ -74,3 +74,49 @@ def test_reader_rejects_oversized_upload():
             b"x" * (barcode_routes.MAX_CODE_IMAGE_BYTES + 1)
         )
     assert error.value.status_code == 413
+
+
+
+def test_exact_student_code_lookup_does_not_verify_identity(monkeypatch):
+    candidate = {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "student_code": "20260001",
+        "full_name": "طالب تجريبي",
+        "seat_number": None,
+    }
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params):
+            self.query = query
+            self.params = params
+
+        def fetchall(self):
+            return [candidate]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def cursor(self):
+            return FakeCursor()
+
+    monkeypatch.setattr(barcode_routes, "get_db", lambda: FakeConnection())
+    result = barcode_routes.resolve_decoded_code(
+        value="20260001",
+        exam_id=None,
+        user={"role": "super_admin", "faculty_id": None},
+    )
+
+    assert result["match_status"] == "matched"
+    assert result["candidate_count"] == 1
+    assert result["candidates"][0]["student_code"] == "20260001"
+    assert result["identity_verified"] is False
