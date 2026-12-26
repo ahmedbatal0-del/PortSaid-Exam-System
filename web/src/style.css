@@ -399,3 +399,14 @@ button:disabled{cursor:not-allowed}
   .code-reader-item { grid-template-columns: 1fr; gap: 6px; }
   .code-reader-item small { grid-column: 1; }
 }
+
+
+.code-reader-match {
+  margin: 10px 0 16px;
+  padding: 12px 14px;
+  border-inline-start: 3px solid var(--blue, #258cc4);
+  background: var(--soft, #eef6fb);
+  border-radius: 8px;
+}
+.code-reader-match p { margin: 6px 0; overflow-wrap: anywhere; }
+.code-reader-match small { display: block; color: var(--muted, #617487); }
