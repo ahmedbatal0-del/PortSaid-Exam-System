@@ -2124,7 +2124,17 @@ def list_received_answer_sheets(
                       st.student_code, st.full_name,
                       latest.id AS latest_run_id, latest.processing_status AS latest_run_status,
                       latest.detected_seat_number, latest.detected_form_number,
-                      latest.identity_status
+                      latest.identity_status,
+                      seat_student.id AS seat_mapped_student_id,
+                      seat_student.student_code AS seat_mapped_student_code,
+                      seat_student.full_name AS seat_mapped_student_name,
+                      CASE
+                        WHEN latest.detected_seat_number IS NULL OR latest.detected_seat_number = ''
+                          THEN 'UNREAD'
+                        WHEN seat_map.id IS NULL THEN 'UNMAPPED'
+                        WHEN seat_map.student_id = s.student_id THEN 'MATCH'
+                        ELSE 'MISMATCH'
+                      END AS seat_identity_match_status
                FROM answer_sheets s
                JOIN students st ON st.id=s.student_id
                LEFT JOIN scan_batches b ON b.id=s.scan_batch_id
@@ -2133,6 +2143,10 @@ def list_received_answer_sheets(
                    FROM omr_processing_runs
                    WHERE answer_sheet_id=s.id ORDER BY created_at DESC LIMIT 1
                ) latest ON TRUE
+               LEFT JOIN exam_student_seat_assignments seat_map
+                 ON seat_map.exam_id=s.exam_id
+                AND seat_map.seat_number=latest.detected_seat_number
+               LEFT JOIN students seat_student ON seat_student.id=seat_map.student_id
                WHERE s.exam_id=%s AND s.status='received'
                ORDER BY st.student_code""",
             (exam_id,),
