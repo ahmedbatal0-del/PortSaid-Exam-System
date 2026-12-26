@@ -221,7 +221,10 @@ function App() {
     try {
       const form = new FormData();
       form.append('file', codeImage);
-      const result = await request('/api/v1/codes/decode', { method: 'POST', body: form });
+      const decodeParams = new URLSearchParams();
+      if (codeResolveExam) decodeParams.set('exam_id', codeResolveExam);
+      const decodeUrl = `/api/v1/codes/decode${decodeParams.toString() ? `?${decodeParams.toString()}` : ''}`;
+      const result = await request(decodeUrl, { method: 'POST', body: form });
       setCodeReadResult(result);
       setNotice(result.count ? `تمت قراءة ${result.count} رمزًا. يلزم التحقق من محتوى الرمز قبل استخدامه.` : 'لم يتم العثور على رمز قابل للقراءة في الصورة.');
     } catch (error) { setNotice(error.message); }
