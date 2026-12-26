@@ -12,6 +12,10 @@ BmpValidationRejectsShortFile();
 BmpValidationRejectsWrongSignature();
 ProgressReporterClampsAndDeduplicates();
 WiaErrorMessagesIdentifyPaperJam();
+WiaErrorMessagesIdentifyEmptyFeeder();
+WiaErrorMessagesIdentifyBusyDevice();
+WiaErrorMessagesPreserveUnknownHResult();
+WiaErrorMessagesFindNestedComException();
 PreflightAcceptsValidPngAndJpeg();
 PreflightRejectsDuplicateContent();
 PreflightRejectsExtensionMismatch();
@@ -197,6 +201,40 @@ static void WiaErrorMessagesIdentifyPaperJam()
     var ex = new System.Runtime.InteropServices.COMException("driver error", unchecked((int)0x80210002));
     var message = WiaErrorMessages.Describe(ex);
     Assert(message.Contains("انحشار ورق", StringComparison.Ordinal), "WIA paper-jam HRESULT must produce an actionable Arabic message.");
+}
+
+static void WiaErrorMessagesIdentifyEmptyFeeder()
+{
+    var ex = new System.Runtime.InteropServices.COMException("driver error", unchecked((int)0x80210003));
+    var message = WiaErrorMessages.Describe(ex);
+    Assert(message.Contains("وحدة التغذية ADF فارغة", StringComparison.Ordinal),
+        "WIA empty-feeder HRESULT must produce actionable Arabic guidance.");
+}
+
+static void WiaErrorMessagesIdentifyBusyDevice()
+{
+    var ex = new System.Runtime.InteropServices.COMException("driver error", unchecked((int)0x80210006));
+    var message = WiaErrorMessages.Describe(ex);
+    Assert(message.Contains("الماسح مشغول", StringComparison.Ordinal),
+        "WIA busy-device HRESULT must produce actionable Arabic guidance.");
+}
+
+static void WiaErrorMessagesPreserveUnknownHResult()
+{
+    var ex = new System.Runtime.InteropServices.COMException("unknown driver error", unchecked((int)0x81234567));
+    var message = WiaErrorMessages.Describe(ex);
+    Assert(message.Contains("unknown driver error", StringComparison.Ordinal)
+        && message.Contains("0x81234567", StringComparison.Ordinal),
+        "Unknown WIA HRESULT must retain the original message and hexadecimal code.");
+}
+
+static void WiaErrorMessagesFindNestedComException()
+{
+    var com = new System.Runtime.InteropServices.COMException("driver error", unchecked((int)0x80210005));
+    var ex = new InvalidOperationException("acquisition failed", com);
+    var message = WiaErrorMessages.Describe(ex);
+    Assert(message.Contains("الماسح غير متصل", StringComparison.Ordinal),
+        "WIA mapping must find COM exceptions nested inside wrapper exceptions.");
 }
 
 
