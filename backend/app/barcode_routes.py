@@ -3,6 +3,7 @@
 Decoded values are untrusted data. This module deliberately does not resolve
 student identity, authorize answer sheets, or consume secure answer-sheet tokens.
 """
+import hashlib
 import io
 import warnings
 from uuid import UUID
@@ -11,6 +12,7 @@ import numpy as np
 import zxingcpp
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from PIL import Image, UnidentifiedImageError
+from psycopg.types.json import Jsonb
 
 from .auth import enforce_faculty_scope, get_current_user, get_db
 
@@ -203,13 +205,13 @@ async def decode_uploaded_codes(
         "image_format": result.get("image_format"),
         "symbol_count": result["count"],
         "formats": sorted({item["format"] for item in result["items"]}),
-        "image_sha256": __import__("hashlib").sha256(content).hexdigest(),
+        "image_sha256": hashlib.sha256(content).hexdigest(),
         "decoded_values_stored": False,
     }
     with get_db() as conn, conn.cursor() as cur:
         cur.execute(
             """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
                VALUES (%s, 'barcode.decode', 'barcode_scan', NULL, %s)""",
-            (user["id"], __import__("psycopg").types.json.Jsonb(audit_details)),
+            (user["id"], Jsonb(audit_details)),
         )
     return result
