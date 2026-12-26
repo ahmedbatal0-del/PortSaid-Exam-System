@@ -2750,6 +2750,154 @@ def enroll_students_in_exam(
         raise HTTPException(status_code=503, detail="Could not enroll students") from exc
 
 
+@router.post("/exams/{exam_id}/seat-assignments/import", status_code=200)
+async def import_exam_seat_assignments(
+    exam_id: UUID,
+    file: UploadFile = File(...),
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin")),
+):
+    """Import exam-specific four-digit seat numbers mapped to enrolled student records."""
+    content = await file.read(MAX_STUDENT_IMPORT_BYTES + 1)
+    await file.close()
+    if len(content) > MAX_STUDENT_IMPORT_BYTES:
+        raise HTTPException(status_code=413, detail="CSV file exceeds the 5 MB limit")
+    try:
+        reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig"), newline=""), strict=True)
+        headers = [header.strip() if header else "" for header in (reader.fieldnames or [])]
+        if headers != ["seat_number", "student_code"]:
+            raise HTTPException(
+                status_code=422,
+                detail="CSV headers must be exactly seat_number,student_code",
+            )
+        reader.fieldnames = headers
+        assignments = []
+        seen_seats, seen_codes = set(), set()
+        for line_number, row in enumerate(reader, start=2):
+            if line_number > MAX_STUDENT_IMPORT_ROWS + 1:
+                raise HTTPException(status_code=413, detail="CSV exceeds the 5000-row limit")
+            seat = (row.get("seat_number") or "").strip()
+            code = (row.get("student_code") or "").strip()
+            if not (len(seat) == 4 and seat.isdigit() and code):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"CSV line {line_number} needs a four-digit seat_number and student_code",
+                )
+            if seat in seen_seats or code in seen_codes:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"CSV line {line_number} duplicates a seat number or student code",
+                )
+            seen_seats.add(seat)
+            seen_codes.add(code)
+            assignments.append((seat, code))
+        if not assignments:
+            raise HTTPException(status_code=422, detail="CSV contains no seat assignments")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="CSV must use UTF-8 encoding") from exc
+    except csv.Error as exc:
+        raise HTTPException(status_code=422, detail="CSV file is malformed") from exc
+
+    try:
+        with connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT id, faculty_id, status FROM exams WHERE id=%s FOR UPDATE", (exam_id,))
+            exam = cur.fetchone()
+            if not exam:
+                raise HTTPException(status_code=404, detail="Exam not found")
+            enforce_faculty_scope(user, exam["faculty_id"])
+            if exam["status"] not in ("approved", "open"):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Seat assignments can only be imported before the exam is closed",
+                )
+            codes = [code for _, code in assignments]
+            cur.execute(
+                """SELECT s.id, s.student_code FROM students s
+                   JOIN exam_enrollments ee ON ee.student_id=s.id
+                   WHERE s.student_code = ANY(%s) AND s.faculty_id=%s
+                     AND s.is_active=TRUE AND ee.exam_id=%s AND ee.status='enrolled'""",
+                (codes, exam["faculty_id"], exam_id),
+            )
+            students_by_code = {row["student_code"]: row["id"] for row in cur.fetchall()}
+            missing = sorted(set(codes) - set(students_by_code))
+            if missing:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{len(missing)} student code(s) are unknown, inactive, outside the faculty, or not enrolled in this exam",
+                )
+            student_ids = [students_by_code[code] for _, code in assignments]
+            seats = [seat for seat, _ in assignments]
+            cur.execute(
+                """SELECT seat_number, student_id FROM exam_student_seat_assignments
+                   WHERE exam_id=%s AND (seat_number=ANY(%s) OR student_id=ANY(%s))""",
+                (exam_id, seats, student_ids),
+            )
+            existing = cur.fetchall()
+            by_seat = {row["seat_number"]: row["student_id"] for row in existing}
+            by_student = {row["student_id"]: row["seat_number"] for row in existing}
+            for seat, code in assignments:
+                student_id = students_by_code[code]
+                if seat in by_seat and by_seat[seat] != student_id:
+                    raise HTTPException(status_code=409, detail=f"Seat {seat} is already assigned to another student")
+                if student_id in by_student and by_student[student_id] != seat:
+                    raise HTTPException(status_code=409, detail=f"Student {code} already has another seat number")
+            new_items = [
+                (exam_id, students_by_code[code], seat, user["id"])
+                for seat, code in assignments
+                if seat not in by_seat
+            ]
+            if new_items:
+                cur.executemany(
+                    """INSERT INTO exam_student_seat_assignments
+                       (exam_id, student_id, seat_number, assigned_by)
+                       VALUES (%s,%s,%s,%s)""",
+                    new_items,
+                )
+            cur.execute(
+                """INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+                   VALUES (%s, 'exam.seat_assignments.imported', 'exam', %s, %s)""",
+                (user["id"], exam_id, Jsonb({
+                    "rows_received": len(assignments),
+                    "new_assignments": len(new_items),
+                    "already_matching": len(assignments) - len(new_items),
+                })),
+            )
+        return {
+            "exam_id": exam_id,
+            "rows_received": len(assignments),
+            "new_assignments": len(new_items),
+            "already_matching": len(assignments) - len(new_items),
+        }
+    except HTTPException:
+        raise
+    except psycopg.errors.UniqueViolation as exc:
+        raise HTTPException(status_code=409, detail="Seat assignment conflicts with an existing mapping") from exc
+    except Exception as exc:
+        logger.exception("Seat assignment import failed for exam %s", exam_id)
+        raise HTTPException(status_code=503, detail="Could not import seat assignments") from exc
+
+
+@router.get("/exams/{exam_id}/seat-assignments")
+def list_exam_seat_assignments(
+    exam_id: UUID,
+    user=Depends(require_roles("super_admin", "university_admin", "faculty_admin", "exam_operator", "reviewer")),
+):
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT faculty_id FROM exams WHERE id=%s", (exam_id,))
+        exam = cur.fetchone()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Exam not found")
+        enforce_faculty_scope(user, exam["faculty_id"])
+        cur.execute(
+            """SELECT a.seat_number, s.student_code, s.full_name, a.assigned_at
+               FROM exam_student_seat_assignments a
+               JOIN students s ON s.id=a.student_id
+               WHERE a.exam_id=%s ORDER BY a.seat_number""",
+            (exam_id,),
+        )
+        rows = cur.fetchall()
+    return {"exam_id": exam_id, "items": rows, "count": len(rows)}
+
+
 @router.post("/exams/{exam_id}/late-enrollments", status_code=200)
 def late_enroll_student_for_manual_grading(
     exam_id: UUID,
