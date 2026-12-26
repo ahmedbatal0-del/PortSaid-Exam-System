@@ -1008,8 +1008,10 @@ function App() {
           </section>}
           {omrBusy && <div className="notice">جارٍ تنفيذ الطلب...</div>}
           <h3 className="subheading">الأوراق المتاحة للتشغيل</h3>
-          <DataTable headers={['الطالب','الرقم الجامعي','رقم الجلوس المقروء','نموذج الإجابة','حالة قراءة الهوية','آخر تشغيل','الإجراء']} rows={receivedSheets.map(sheet=>[
+          <DataTable headers={['الطالب المسجل','الرقم الجامعي','رقم الجلوس المقروء','الطالب حسب رقم الجلوس','مطابقة الهوية','نموذج الإجابة','حالة قراءة الهوية','آخر تشغيل','الإجراء']} rows={receivedSheets.map(sheet=>[
             sheet.full_name, sheet.student_code, sheet.detected_seat_number || '—',
+            sheet.seat_mapped_student_code ? `${sheet.seat_mapped_student_name} · ${sheet.seat_mapped_student_code}` : 'غير مربوط',
+            sheet.seat_identity_match_status==='MATCH'?'متطابق':sheet.seat_identity_match_status==='MISMATCH'?'تعارض مع الطالب المسجل':sheet.seat_identity_match_status==='UNMAPPED'?'رقم غير موزع':'لم يُقرأ',
             sheet.detected_form_number || '—',
             sheet.identity_status==='OK'?'مقروءة':sheet.identity_status==='REVIEW'?'تحتاج فحصًا': 'غير مهيأة',
             sheet.latest_run_status || 'لم تُعالج',
